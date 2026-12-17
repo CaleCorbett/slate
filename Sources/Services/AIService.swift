@@ -187,8 +187,11 @@ public final class AIService: @unchecked Sendable {
     
     private func completeOllama(systemPrompt: String, userPrompt: String) async throws -> String {
         let base = AppSettings.shared.ollamaEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: "\(base)/api/chat") else {
-            throw AIError.networkError("Invalid Ollama URL")
+        guard let url = URL(string: "\(base)/api/chat"),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            throw AIError.networkError("Invalid Ollama URL (must use http or https)")
         }
         
         let model = AppSettings.shared.aiModel.isEmpty ? "llama3.2" : AppSettings.shared.aiModel
@@ -304,9 +307,10 @@ Rules:
             clean = filtered.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         
-        // Find JSON array bounds '[' and ']'
+        // Find JSON array bounds '[' and ']' (guard start <= end to avoid fatal Range crash)
         if let start = clean.firstIndex(of: "["),
-           let end = clean.lastIndex(of: "]") {
+           let end = clean.lastIndex(of: "]"),
+           start <= end {
             let sub = String(clean[start...end])
             if let data = sub.data(using: .utf8),
                let arr = try? JSONDecoder().decode([String].self, from: data) {
