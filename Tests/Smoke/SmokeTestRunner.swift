@@ -151,6 +151,26 @@ struct SmokeTestRunner {
         check(sampleTask.status == .completed, "Left click closeOrReopenTask closes in-progress task directly to completed")
         store.closeOrReopenTask(sampleTask) // reset to .incomplete for following tests
 
+        // Regression check: dedicated store URL must never collide with shared default.store
+        let dedicatedPath = DataStore.dedicatedStoreURL.path
+        check(dedicatedPath.hasSuffix("/Slate/Slate.store"), "DataStore uses dedicated Slate/Slate.store URL (got \(dedicatedPath))")
+        check(!dedicatedPath.hasSuffix("/default.store"), "DataStore never uses shared unsandboxed default.store")
+
+        // Regression check: completing one task with archiveImmediately enabled preserves all other tasks
+        let prevArchiveImm = settings.archiveImmediately
+        settings.archiveImmediately = true
+        let todayCountBefore = store.todayTasks.count
+        let nextCountBefore = store.nextTasks.count
+        let somedayCountBefore = store.somedayTasks.count
+        store.closeOrReopenTask(sampleTask)
+        check(sampleTask.isArchived && sampleTask.status == .completed, "archiveImmediately archives only the completed task")
+        check(store.todayTasks.count == todayCountBefore - 1, "Other Today tasks remain intact when one task is completed with archiveImmediately")
+        check(store.nextTasks.count == nextCountBefore && store.somedayTasks.count == somedayCountBefore, "Next and Someday tasks remain intact when one Today task is completed")
+        // Restore sampleTask so following tests keep identical counts
+        sampleTask.isArchived = false
+        store.closeOrReopenTask(sampleTask)
+        settings.archiveImmediately = prevArchiveImm
+
         // Reorder within list and across lists
         let firstToday = store.todayTasks[0]
         let thirdToday = store.todayTasks[2]

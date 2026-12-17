@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 import Combine
+import SQLite3
 
 @MainActor
 public final class DataStore: ObservableObject {
@@ -17,6 +18,7 @@ public final class DataStore: ObservableObject {
     public private(set) var deletedTasks: [TodoTask] = []
     public private(set) var todayRemainingCount: Int = 0
     public private(set) var todayTotalCount: Int = 0
+    public private(set) var isUsingInMemoryFallback: Bool = false
     
     public var refreshTrigger: UUID = UUID() {
         didSet {
@@ -34,16 +36,20 @@ public final class DataStore: ObservableObject {
                 fatalError("Fatal: Failed to initialize in-memory ModelContainer")
             }()
         } else {
-            let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+            let storeURL = Self.dedicatedStoreURL
+            Self.migrateLegacyDefaultStoreIfNeeded(to: storeURL)
+            let config = ModelConfiguration(schema: schema, url: storeURL)
             if let persistentContainer = try? ModelContainer(for: schema, configurations: [config]) {
                 self.container = persistentContainer
             } else {
                 // Persistent container failed to load (e.g. incompatible schema file from old pre-v2 build).
                 // Safely back up the incompatible store files and re-create a clean, persistent on-disk database.
-                Self.recoverIncompatibleStore(at: config.url)
+                Self.recoverIncompatibleStore(at: storeURL)
                 if let freshPersistentContainer = try? ModelContainer(for: schema, configurations: [config]) {
                     self.container = freshPersistentContainer
                 } else {
+                    self.isUsingInMemoryFallback = true
+                    NSLog("[Slate] WARNING: Falling back to temporary in-memory store because persistent store at %@ could not be opened.", storeURL.path)
                     let fallbackConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
                     self.container = (try? ModelContainer(for: schema, configurations: [fallbackConfig])) ?? {
                         fatalError("Fatal: Failed to initialize ModelContainer")
@@ -56,6 +62,65 @@ public final class DataStore: ObservableObject {
         reloadAll()
     }
     
+    /// Dedicated per-app SQLite store URL inside `~/Library/Application Support/Slate/Slate.store`.
+    /// Unsandboxed macOS apps using SwiftData's default `ModelConfiguration` otherwise collide on
+    /// `~/Library/Application Support/default.store`, causing cross-app lightweight migrations to drop tables.
+    public static var dedicatedStoreURL: URL {
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        let slateDir = appSupport.appendingPathComponent("Slate", isDirectory: true)
+        try? fm.createDirectory(at: slateDir, withIntermediateDirectories: true)
+        return slateDir.appendingPathComponent("Slate.store")
+    }
+    
+    /// One-time read-only check: if the dedicated store doesn't exist yet and the legacy shared
+    /// `default.store` contains `ZTODOTASK` rows, copy it into Slate's dedicated directory without
+    /// modifying or opening `default.store` via SwiftData/CoreData.
+    private static func migrateLegacyDefaultStoreIfNeeded(to targetURL: URL) {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: targetURL.path) else { return }
+        
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
+        let legacyURL = appSupport.appendingPathComponent("default.store")
+        guard fm.fileExists(atPath: legacyURL.path) else { return }
+        
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(legacyURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close(db) }
+            return
+        }
+        defer { sqlite3_close(db) }
+        
+        var stmt: OpaquePointer?
+        var taskCount: Int32 = 0
+        if sqlite3_prepare_v2(db, "SELECT count(*) FROM ZTODOTASK;", -1, &stmt, nil) == SQLITE_OK {
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                taskCount = sqlite3_column_int(stmt, 0)
+            }
+            sqlite3_finalize(stmt)
+        }
+        
+        guard taskCount > 0 else { return }
+        
+        let legacyPath = legacyURL.path
+        let targetPath = targetURL.path
+        do {
+            try fm.copyItem(atPath: legacyPath, toPath: targetPath)
+            for suffix in ["-wal", "-shm"] {
+                let src = legacyPath + suffix
+                let dst = targetPath + suffix
+                if fm.fileExists(atPath: src) {
+                    try? fm.copyItem(atPath: src, toPath: dst)
+                }
+            }
+            NSLog("[Slate] Migrated %d tasks from legacy default.store to %@", taskCount, targetPath)
+        } catch {
+            NSLog("[Slate] Failed to copy legacy default.store: %@", String(describing: error))
+        }
+    }
+    
     private static func recoverIncompatibleStore(at url: URL) {
         let fm = FileManager.default
         let storePath = url.path
@@ -65,8 +130,13 @@ public final class DataStore: ObservableObject {
         let backupPath = storePath + ".incompatible.\(timestamp).bak"
         
         try? fm.moveItem(atPath: storePath, toPath: backupPath)
-        try? fm.removeItem(atPath: walPath)
-        try? fm.removeItem(atPath: shmPath)
+        if fm.fileExists(atPath: walPath) {
+            try? fm.moveItem(atPath: walPath, toPath: backupPath + "-wal")
+        }
+        if fm.fileExists(atPath: shmPath) {
+            try? fm.moveItem(atPath: shmPath, toPath: backupPath + "-shm")
+        }
+        NSLog("[Slate] Backed up incompatible store (+WAL/SHM) to %@", backupPath)
     }
     
     public func seedStarterTasksIfNeeded() {
@@ -113,41 +183,57 @@ public final class DataStore: ObservableObject {
             )
             context.insert(task)
         }
-        try? context.save()
+        saveContext()
         UserDefaults.standard.set(true, forKey: "hasSeededInitialTasks")
+    }
+    
+    @discardableResult
+    public func saveContext(caller: String = #function) -> Bool {
+        do {
+            try context.save()
+            return true
+        } catch {
+            NSLog("[Slate] DataStore save failed in %@: %@", caller, String(describing: error))
+            return false
+        }
     }
     
     public func reloadAll() {
         let moveCompleted = UserDefaults.standard.object(forKey: "moveCompletedToBottom") as? Bool ?? true
         
-        let fetchedToday = fetchTasksFromStore(for: .today, moveCompletedToBottom: moveCompleted)
-        let fetchedNext = fetchTasksFromStore(for: .next, moveCompletedToBottom: moveCompleted)
-        let fetchedSomeday = fetchTasksFromStore(for: .someday, moveCompletedToBottom: moveCompleted)
-        
-        let archiveDesc = FetchDescriptor<TodoTask>(
-            predicate: #Predicate<TodoTask> { task in
-                (task.isArchived || task.rawStatus == 2) && task.deletedDate == nil
-            },
-            sortBy: [SortDescriptor(\.completionDate, order: .reverse)]
-        )
-        let fetchedArchived = (try? context.fetch(archiveDesc)) ?? []
-        
-        let trashDesc = FetchDescriptor<TodoTask>(
-            predicate: #Predicate<TodoTask> { task in
-                task.deletedDate != nil
-            },
-            sortBy: [SortDescriptor(\.deletedDate, order: .reverse)]
-        )
-        let fetchedTrash = (try? context.fetch(trashDesc)) ?? []
-        
-        objectWillChange.send()
-        self.todayTasks = fetchedToday
-        self.nextTasks = fetchedNext
-        self.somedayTasks = fetchedSomeday
-        self.todayTotalCount = fetchedToday.count
-        self.todayRemainingCount = fetchedToday.filter { $0.status != .completed }.count
-        self.archivedTasks = fetchedArchived
-        self.deletedTasks = fetchedTrash
+        do {
+            let fetchedToday = try fetchTasksFromStore(for: .today, moveCompletedToBottom: moveCompleted)
+            let fetchedNext = try fetchTasksFromStore(for: .next, moveCompletedToBottom: moveCompleted)
+            let fetchedSomeday = try fetchTasksFromStore(for: .someday, moveCompletedToBottom: moveCompleted)
+            
+            let archiveDesc = FetchDescriptor<TodoTask>(
+                predicate: #Predicate<TodoTask> { task in
+                    (task.isArchived || task.rawStatus == 2) && task.deletedDate == nil
+                },
+                sortBy: [SortDescriptor(\.completionDate, order: .reverse)]
+            )
+            let fetchedArchived = try context.fetch(archiveDesc)
+            
+            let trashDesc = FetchDescriptor<TodoTask>(
+                predicate: #Predicate<TodoTask> { task in
+                    task.deletedDate != nil
+                },
+                sortBy: [SortDescriptor(\.deletedDate, order: .reverse)]
+            )
+            let fetchedTrash = try context.fetch(trashDesc)
+            
+            objectWillChange.send()
+            self.todayTasks = fetchedToday
+            self.nextTasks = fetchedNext
+            self.somedayTasks = fetchedSomeday
+            self.todayTotalCount = fetchedToday.count
+            self.todayRemainingCount = fetchedToday.filter { $0.status != .completed }.count
+            self.archivedTasks = fetchedArchived
+            self.deletedTasks = fetchedTrash
+        } catch {
+            // Preserve existing in-memory lists instead of silently wiping the UI to empty arrays.
+            NSLog("[Slate] DataStore.reloadAll() fetch failed: %@", String(describing: error))
+        }
     }
     
     public var carryoverTodayTasks: [TodoTask] {
@@ -163,7 +249,7 @@ public final class DataStore: ObservableObject {
         for task in tasksToKeep {
             task.lastTouchedDate = now
         }
-        try? context.save()
+        saveContext()
         reloadAll()
     }
     
@@ -177,11 +263,11 @@ public final class DataStore: ObservableObject {
         for task in tasksToTouch {
             task.lastTouchedDate = now
         }
-        try? context.save()
+        saveContext()
         reloadAll()
     }
     
-    private func fetchTasksFromStore(for list: TaskListType, moveCompletedToBottom: Bool) -> [TodoTask] {
+    private func fetchTasksFromStore(for list: TaskListType, moveCompletedToBottom: Bool) throws -> [TodoTask] {
         let raw = list.rawValue
         let predicate = #Predicate<TodoTask> { task in
             task.rawList == raw && !task.isArchived && task.deletedDate == nil
@@ -189,7 +275,7 @@ public final class DataStore: ObservableObject {
         var descriptor = FetchDescriptor<TodoTask>(predicate: predicate)
         descriptor.sortBy = [SortDescriptor(\.orderIndex, order: .forward)]
         
-        var listTasks = (try? context.fetch(descriptor)) ?? []
+        var listTasks = try context.fetch(descriptor)
         
         if moveCompletedToBottom {
             listTasks.sort { a, b in
@@ -257,7 +343,7 @@ public final class DataStore: ObservableObject {
             checklistJSON: checklistJSON
         )
         context.insert(task)
-        try? context.save()
+        saveContext()
         
         if task.reminderDate != nil {
             ReminderService.shared.scheduleReminder(for: task)
@@ -278,7 +364,7 @@ public final class DataStore: ObservableObject {
             }
             handleTaskCompletionRecurrence(task)
         }
-        try? context.save()
+        saveContext()
         
         switch next {
         case .completed:
@@ -319,7 +405,7 @@ public final class DataStore: ObservableObject {
             : (existing.map(\.orderIndex).max() ?? 0) + 1
         task.list = list
         task.orderIndex = order
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.button)
         reloadAll()
     }
@@ -341,7 +427,7 @@ public final class DataStore: ObservableObject {
             item.orderIndex = idx
         }
         
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.button)
         reloadAll()
     }
@@ -350,7 +436,7 @@ public final class DataStore: ObservableObject {
         ReminderService.shared.cancelReminder(for: task)
         UndoToastManager.shared.recordDeletion(of: task)
         task.deletedDate = Date()
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.deleted)
         reloadAll()
     }
@@ -363,7 +449,7 @@ public final class DataStore: ObservableObject {
         for task in tasksToDelete {
             task.deletedDate = now
         }
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(tasksToDelete.count > 1 ? .allDeleted : .deleted)
         reloadAll()
     }
@@ -374,7 +460,7 @@ public final class DataStore: ObservableObject {
         if task.reminderDate != nil {
             ReminderService.shared.scheduleReminder(for: task)
         }
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.notification)
         UndoToastManager.shared.showInfo("Restored “\(task.title)” to \(task.list.title)")
         reloadAll()
@@ -383,7 +469,7 @@ public final class DataStore: ObservableObject {
     public func permanentlyDeleteTask(_ task: TodoTask) {
         ReminderService.shared.cancelReminder(for: task)
         context.delete(task)
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.deleted)
         reloadAll()
     }
@@ -395,7 +481,7 @@ public final class DataStore: ObservableObject {
         for task in deletedTasks {
             context.delete(task)
         }
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.allDeleted)
         UndoToastManager.shared.showInfo("Emptied trash (\(count) to-dos permanently deleted)")
         reloadAll()
@@ -414,7 +500,7 @@ public final class DataStore: ObservableObject {
             task.orderIndex = nextOrder
             nextOrder += 1
         }
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.button)
         reloadAll()
     }
@@ -438,7 +524,7 @@ public final class DataStore: ObservableObject {
                 ReminderService.shared.scheduleReminder(for: task)
             }
         }
-        try? context.save()
+        saveContext()
         switch status {
         case .completed:
             SoundManager.shared.play(.completed)
@@ -500,7 +586,7 @@ public final class DataStore: ObservableObject {
         for t in completed {
             t.isArchived = true
         }
-        try? context.save()
+        saveContext()
         SoundManager.shared.play(.allDeleted)
         reloadAll()
     }
