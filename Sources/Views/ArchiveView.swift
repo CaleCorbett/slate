@@ -151,11 +151,8 @@ public struct ArchiveView: View {
                                 .padding(.vertical, 3)
                             }
                             .onDelete { indices in
-                                for i in indices {
-                                    store.context.delete(group.tasks[i])
-                                }
-                                try? store.context.save()
-                                store.refreshTrigger = UUID()
+                                let toDelete = indices.map { group.tasks[$0] }
+                                store.deleteTasks(toDelete)
                             }
                         } header: {
                             HStack {
