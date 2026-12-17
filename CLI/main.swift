@@ -115,7 +115,10 @@ struct SlateCLI {
             i += 1
         }
         
-        let (status, data, error) = await apiRequest(method: "GET", path: "/v1/tasks?list=\(list)")
+        var comps = URLComponents()
+        comps.path = "/v1/tasks"
+        comps.queryItems = [URLQueryItem(name: "list", value: list)]
+        let (status, data, error) = await apiRequest(method: "GET", path: comps.string ?? "/v1/tasks")
         guard error == nil, status == 200, let data = data else {
             print(error ?? "Failed to fetch tasks (HTTP \(status))")
             exit(1)
@@ -244,7 +247,7 @@ struct SlateCLI {
             exit(1)
         }
         
-        let (status, _, toggleErr) = await apiRequest(method: "POST", path: "/v1/tasks/\(targetId)/toggle")
+        let (status, _, toggleErr) = await apiRequest(method: "POST", path: "/v1/tasks/\(targetId)/complete")
         if status == 200 {
             let title = found["title"] as? String ?? "Task"
             print("✓ Updated: \"\(title)\"")
@@ -541,7 +544,13 @@ EXAMPLES:
         case "slate_list_tasks":
             let list = (args["list"] as? String) ?? "today"
             let statusFilter = (args["status"] as? String) ?? "all"
-            let (status, data, error) = await apiRequest(method: "GET", path: "/v1/tasks?list=\(list)&status=\(statusFilter)")
+            var comps = URLComponents()
+            comps.path = "/v1/tasks"
+            comps.queryItems = [
+                URLQueryItem(name: "list", value: list),
+                URLQueryItem(name: "status", value: statusFilter)
+            ]
+            let (status, data, error) = await apiRequest(method: "GET", path: comps.string ?? "/v1/tasks")
             if let data = data, let str = String(data: data, encoding: .utf8), status == 200 {
                 return ["content": [["type": "text", "text": str]], "isError": false]
             }
@@ -583,7 +592,7 @@ EXAMPLES:
             guard let task = found, let taskId = task["id"] as? String else {
                 return ["content": [["type": "text", "text": "No matching task found for '\(query)'"]], "isError": true]
             }
-            let (status, _, toggleErr) = await apiRequest(method: "POST", path: "/v1/tasks/\(taskId)/toggle")
+            let (status, _, toggleErr) = await apiRequest(method: "POST", path: "/v1/tasks/\(taskId)/complete")
             if status == 200 {
                 let title = task["title"] as? String ?? "Task"
                 return ["content": [["type": "text", "text": "Task marked completed in Slate: \"\(title)\" (ID: \(taskId))"]], "isError": false]

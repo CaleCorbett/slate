@@ -325,7 +325,7 @@ public final class AgentBridgeService: @unchecked Sendable {
                 } else {
                     self.sendResponse(connection, status: 405, body: ["error": "Method Not Allowed"])
                 }
-            } else if segments.count == 4 && segments[0] == "v1" && segments[1] == "tasks" && segments[3] == "toggle" {
+            } else if segments.count == 4 && segments[0] == "v1" && segments[1] == "tasks" && (segments[3] == "toggle" || segments[3] == "complete") {
                 let taskIdStr = segments[2]
                 guard let taskId = UUID(uuidString: taskIdStr) else {
                     self.sendResponse(connection, status: 400, body: ["error": "Invalid task UUID"])
@@ -333,7 +333,11 @@ public final class AgentBridgeService: @unchecked Sendable {
                 }
                 
                 if method == "POST" {
-                    await handleToggleTask(connection: connection, taskId: taskId)
+                    if segments[3] == "complete" {
+                        await handleCompleteTask(connection: connection, taskId: taskId)
+                    } else {
+                        await handleToggleTask(connection: connection, taskId: taskId)
+                    }
                 } else {
                     self.sendResponse(connection, status: 405, body: ["error": "Method Not Allowed"])
                 }
@@ -464,6 +468,21 @@ public final class AgentBridgeService: @unchecked Sendable {
             let store = DataStore.shared
             guard let task = store.task(with: taskId) else { return nil }
             store.toggleTaskStatus(task)
+            return TaskDTO(from: task)
+        }
+        
+        if let dto = updatedDTO {
+            self.sendResponse(connection, status: 200, body: dto.toDictionary())
+        } else {
+            self.sendResponse(connection, status: 404, body: ["error": "Task not found with ID \(taskId.uuidString)"])
+        }
+    }
+    
+    private func handleCompleteTask(connection: NWConnection, taskId: UUID) async {
+        let updatedDTO = await MainActor.run { () -> TaskDTO? in
+            let store = DataStore.shared
+            guard let task = store.task(with: taskId) else { return nil }
+            store.closeOrReopenTask(task)
             return TaskDTO(from: task)
         }
         
