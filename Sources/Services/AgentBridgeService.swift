@@ -44,7 +44,11 @@ public final class AgentBridgeService: @unchecked Sendable {
             parameters.allowLocalEndpointReuse = true
             parameters.requiredInterfaceType = .loopback
             
-            let nwListener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: targetPort)!)
+            guard targetPort > 0, let nwPort = NWEndpoint.Port(rawValue: targetPort) else {
+                print("[AgentBridgeService] Invalid bridge port: \(targetPort)")
+                return
+            }
+            let nwListener = try NWListener(using: parameters, on: nwPort)
             
             nwListener.stateUpdateHandler = { [weak self] state in
                 guard let self = self else { return }
@@ -104,11 +108,23 @@ public final class AgentBridgeService: @unchecked Sendable {
         
         // Generate secure 32-byte hex token
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        if status != errSecSuccess {
+            var rng = SystemRandomNumberGenerator()
+            for i in 0..<bytes.count {
+                bytes[i] = UInt8.random(in: 0...255, using: &rng)
+            }
+        }
         let generated = bytes.map { String(format: "%02x", $0) }.joined()
         
-        try? generated.write(to: tokenFile, atomically: true, encoding: .utf8)
-        _ = chmod(tokenFile.path, 0o600)
+        if let tokenData = generated.data(using: .utf8) {
+            FileManager.default.createFile(
+                atPath: tokenFile.path,
+                contents: tokenData,
+                attributes: [.posixPermissions: 0o600]
+            )
+            _ = chmod(tokenFile.path, 0o600)
+        }
         return generated
     }
     
@@ -122,7 +138,11 @@ public final class AgentBridgeService: @unchecked Sendable {
             "active": true
         ]
         if let data = try? JSONSerialization.data(withJSONObject: dict, options: .prettyPrinted) {
-            try? data.write(to: metaFile, options: .atomic)
+            FileManager.default.createFile(
+                atPath: metaFile.path,
+                contents: data,
+                attributes: [.posixPermissions: 0o600]
+            )
             _ = chmod(metaFile.path, 0o600)
         }
     }
@@ -133,6 +153,8 @@ public final class AgentBridgeService: @unchecked Sendable {
         connection.start(queue: queue)
         readRequest(from: connection, accumulated: Data())
     }
+    
+    private static let maxRequestBytes = 1_048_576 // 1 MB hard cap against local OOM DoS
     
     private func readRequest(from connection: NWConnection, accumulated: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] content, _, isComplete, error in
@@ -145,6 +167,11 @@ public final class AgentBridgeService: @unchecked Sendable {
             
             if error != nil {
                 connection.cancel()
+                return
+            }
+            
+            if buffer.count > Self.maxRequestBytes {
+                self.sendResponse(connection, status: 413, body: ["error": "Payload Too Large: Request exceeds 1 MB limit"])
                 return
             }
             
@@ -180,12 +207,30 @@ public final class AgentBridgeService: @unchecked Sendable {
                     }
                 }
                 
-                // Parse Content-Length to determine if body is complete
-                let contentLength = Int(headers["content-length"] ?? "0") ?? 0
+                // Parse and validate Content-Length before slicing
+                let contentLength: Int
+                if let rawCL = headers["content-length"] {
+                    guard let parsedCL = Int(rawCL), parsedCL >= 0 else {
+                        self.sendResponse(connection, status: 400, body: ["error": "Invalid Content-Length header"])
+                        return
+                    }
+                    guard parsedCL <= Self.maxRequestBytes else {
+                        self.sendResponse(connection, status: 413, body: ["error": "Payload Too Large: Content-Length exceeds 1 MB limit"])
+                        return
+                    }
+                    contentLength = parsedCL
+                } else {
+                    contentLength = 0
+                }
+                
                 let bodyStart = headerEndRange.upperBound
                 let currentBodyLength = buffer.count - bodyStart
                 
                 if currentBodyLength < contentLength {
+                    if isComplete {
+                        self.sendResponse(connection, status: 400, body: ["error": "Incomplete HTTP request body"])
+                        return
+                    }
                     // Need more body bytes
                     self.readRequest(from: connection, accumulated: buffer)
                     return
@@ -221,11 +266,25 @@ public final class AgentBridgeService: @unchecked Sendable {
         headers: [String: String],
         bodyData: Data
     ) async {
-        // Red Team Gate 1: Check Origin / Referer against Web CSRF / DNS Rebinding
-        if let origin = headers["origin"], !origin.isEmpty, origin != "null" {
-            // Reject any web origin from browsers (e.g. http://localhost:8080, http://evil.com)
+        // Red Team Gate 1: Reject ANY browser Origin header (including "null" from sandboxed iframes/file://)
+        if let origin = headers["origin"], !origin.isEmpty {
             self.sendResponse(connection, status: 403, body: ["error": "Forbidden: Cross-Origin Web Browser requests are blocked."])
             return
+        }
+        
+        // Red Team Gate 1b: Validate Host header against DNS rebinding
+        if let hostHeader = headers["host"]?.lowercased(), !hostHeader.isEmpty {
+            let hostOnly: String
+            if hostHeader.hasPrefix("[") {
+                hostOnly = hostHeader.components(separatedBy: "]").first.map { $0 + "]" } ?? hostHeader
+            } else {
+                hostOnly = hostHeader.components(separatedBy: ":").first ?? hostHeader
+            }
+            let allowedHosts: Set<String> = ["127.0.0.1", "localhost", "[::1]"]
+            if !allowedHosts.contains(hostOnly) {
+                self.sendResponse(connection, status: 403, body: ["error": "Forbidden: Invalid Host header."])
+                return
+            }
         }
         
         // Split path and query parameters
@@ -242,7 +301,7 @@ public final class AgentBridgeService: @unchecked Sendable {
             return
         }
         
-        // Extract token from Header or Query Param
+        // Extract token from Headers only (avoid URL query parameter leakage)
         var clientToken = ""
         if let authHeader = headers["authorization"] {
             if authHeader.lowercased().hasPrefix("bearer ") {
@@ -250,12 +309,10 @@ public final class AgentBridgeService: @unchecked Sendable {
             }
         } else if let customToken = headers["x-slate-token"] {
             clientToken = customToken
-        } else if let queryToken = queryItems.first(where: { $0.name == "token" })?.value {
-            clientToken = queryToken
         }
         
-        // Red Team Gate 2: Mandatory Bearer Token Verification
-        guard !clientToken.isEmpty, clientToken == self.authToken else {
+        // Red Team Gate 2: Mandatory Constant-Time Bearer Token Verification
+        guard !clientToken.isEmpty, Self.constantTimeEquals(clientToken, self.authToken) else {
             self.sendResponse(connection, status: 401, body: [
                 "error": "Unauthorized: Missing or invalid authentication token. Pass 'Authorization: Bearer <token>' matching ~/.slate/bridge.token"
             ])
@@ -504,7 +561,11 @@ public final class AgentBridgeService: @unchecked Sendable {
             }
             
             task.lastTouchedDate = Date()
-            try? store.context.save()
+            do {
+                try store.context.save()
+            } catch {
+                NSLog("[AgentBridgeService] Failed to save patched task: %@", String(describing: error))
+            }
             store.reloadAll()
             return TaskDTO(from: task)
         }
@@ -583,8 +644,20 @@ public final class AgentBridgeService: @unchecked Sendable {
         case 403: return "Forbidden"
         case 404: return "Not Found"
         case 405: return "Method Not Allowed"
+        case 413: return "Payload Too Large"
         default: return "Internal Server Error"
         }
+    }
+    
+    private static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        let aBytes = Array(a.utf8)
+        let bBytes = Array(b.utf8)
+        guard aBytes.count == bBytes.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<aBytes.count {
+            diff |= aBytes[i] ^ bBytes[i]
+        }
+        return diff == 0
     }
 }
 
