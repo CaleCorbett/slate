@@ -50,7 +50,13 @@ public final class FrontmostAppCaptureService {
             """
             
         case "com.google.chrome", "com.brave.browser", "company.thebrowser.browser", "com.microsoft.edgemac":
-            let appTarget = (bundleID.lowercased() == "com.google.chrome") ? "Google Chrome" : appName
+            let chromiumTargets: [String: String] = [
+                "com.google.chrome": "Google Chrome",
+                "com.brave.browser": "Brave Browser",
+                "company.thebrowser.browser": "Arc",
+                "com.microsoft.edgemac": "Microsoft Edge"
+            ]
+            guard let appTarget = chromiumTargets[bundleID.lowercased()] else { return nil }
             scriptSource = """
             tell application "\(appTarget)"
                 if (count of windows) > 0 then
