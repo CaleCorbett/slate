@@ -144,18 +144,18 @@ struct SlateCLI {
         print("\n=== Slate: \(list.capitalized) (\(tasks.count) tasks) ===")
         for t in tasks {
             let id = (t["id"] as? String ?? "").prefix(8)
-            let title = t["title"] as? String ?? "Untitled"
+            let title = sanitizeTerminalText(t["title"] as? String ?? "Untitled")
             let status = t["status"] as? String ?? "incomplete"
             let mark = (status == "completed") ? "[✓]" : ((status == "in_progress") ? "[◐]" : "[ ]")
             let evening = (t["isEvening"] as? Bool == true) ? " (🌙)" : ""
             print("\(mark) \(id)  \(title)\(evening)")
             if let notes = t["notes"] as? String, !notes.isEmpty {
-                print("       ↳ Notes: \(notes)")
+                print("       ↳ Notes: \(sanitizeTerminalText(notes))")
             }
             if let checklist = t["checklist"] as? [[String: Any]], !checklist.isEmpty {
                 for item in checklist {
                     let done = item["isCompleted"] as? Bool == true ? "✓" : " "
-                    let ititle = item["title"] as? String ?? ""
+                    let ititle = sanitizeTerminalText(item["title"] as? String ?? "")
                     print("       • [\(done)] \(ititle)")
                 }
             }
@@ -575,21 +575,24 @@ EXAMPLES:
             return ["content": [["type": "text", "text": error ?? "Failed to create task"]], "isError": true]
             
         case "slate_complete_task":
-            guard let query = args["query"] as? String, !query.isEmpty else {
-                return ["content": [["type": "text", "text": "Error: query is required"]], "isError": true]
+            guard let query = args["query"] as? String, query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else {
+                return ["content": [["type": "text", "text": "Error: query must be at least 3 characters (or a task UUID)"]], "isError": true]
             }
             let (_, data, _) = await apiRequest(method: "GET", path: "/v1/tasks?list=all")
             guard let data = data,
                   let tasks = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
                 return ["content": [["type": "text", "text": "Failed to read tasks"]], "isError": true]
             }
-            let found = tasks.first { t in
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let matches = tasks.filter { t in
                 let tid = (t["id"] as? String ?? "").lowercased()
                 let ttitle = (t["title"] as? String ?? "").lowercased()
-                let q = query.lowercased()
-                return tid.hasPrefix(q) || ttitle.contains(q)
+                return tid == q || tid.hasPrefix(q) || ttitle.contains(q)
             }
-            guard let task = found, let taskId = task["id"] as? String else {
+            if matches.count > 1 {
+                return ["content": [["type": "text", "text": "Ambiguous query '\(query)' matched \(matches.count) tasks; specify a more exact title or UUID."]], "isError": true]
+            }
+            guard let task = matches.first, let taskId = task["id"] as? String else {
                 return ["content": [["type": "text", "text": "No matching task found for '\(query)'"]], "isError": true]
             }
             let (status, _, toggleErr) = await apiRequest(method: "POST", path: "/v1/tasks/\(taskId)/complete")
@@ -621,7 +624,15 @@ EXAMPLES:
         }
     }
     
+    private static func sanitizeTerminalText(_ text: String) -> String {
+        String(text.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            return v >= 0x20 && v != 0x7F || v == 0x0A || v == 0x09
+        })
+    }
+    
     private static func readStdinLine(_ fileHandle: FileHandle) -> Data? {
+        let maxLineBytes = 1_048_576
         var data = Data()
         while true {
             let byte = fileHandle.readData(ofLength: 1)
@@ -631,7 +642,9 @@ EXAMPLES:
             if byte[0] == 0x0A { // \n
                 return data
             }
-            data.append(byte)
+            if data.count < maxLineBytes {
+                data.append(byte)
+            }
         }
     }
 }
