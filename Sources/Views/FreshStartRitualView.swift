@@ -271,10 +271,14 @@ public struct FreshStartRitualView: View {
                         }
                     }
                     
+                    guard !kept.isEmpty else {
+                        aiStatusMessage = "AI response did not match any carryover tasks — no tasks were moved."
+                        isAIPlanning = false
+                        return
+                    }
+                    
                     withAnimation(SlateTheme.easeSpring) {
-                        if !kept.isEmpty {
-                            store.keepTasksInToday(kept)
-                        }
+                        store.keepTasksInToday(kept)
                         if !movedToNext.isEmpty {
                             store.moveTasks(movedToNext, to: .next)
                         }

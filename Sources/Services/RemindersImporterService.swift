@@ -266,7 +266,8 @@ public final class RemindersImporterService {
             
             var checklistJSON: String? = nil
             if !item.checklistItems.isEmpty {
-                if let data = try? JSONSerialization.data(withJSONObject: item.checklistItems, options: []),
+                let structuredItems = item.checklistItems.map { ChecklistItem(title: $0) }
+                if let data = try? JSONEncoder().encode(structuredItems),
                    let str = String(data: data, encoding: .utf8) {
                     checklistJSON = str
                 }

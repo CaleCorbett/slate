@@ -8,7 +8,14 @@ public struct DeletedTaskSnapshot {
     public let status: TaskStatus
     public let notes: String?
     public let reminderDate: Date?
+    public let creationDate: Date
+    public let completionDate: Date?
     public let orderIndex: Int
+    public let isArchived: Bool
+    public let recurrenceRule: String?
+    public let isEvening: Bool
+    public let checklistJSON: String?
+    public let focusSecondsLogged: Int
 }
 
 @MainActor
@@ -39,7 +46,14 @@ public final class UndoToastManager: ObservableObject {
                 status: task.status,
                 notes: task.notes,
                 reminderDate: task.reminderDate,
-                orderIndex: task.orderIndex
+                creationDate: task.creationDate,
+                completionDate: task.completionDate,
+                orderIndex: task.orderIndex,
+                isArchived: task.isArchived,
+                recurrenceRule: task.recurrenceRule,
+                isEvening: task.isEvening,
+                checklistJSON: task.checklistJSON,
+                focusSecondsLogged: task.focusSecondsLogged
             )
         }
         
@@ -95,7 +109,14 @@ public final class UndoToastManager: ObservableObject {
                     status: snapshot.status,
                     notes: snapshot.notes,
                     reminderDate: snapshot.reminderDate,
-                    orderIndex: snapshot.orderIndex
+                    creationDate: snapshot.creationDate,
+                    completionDate: snapshot.completionDate,
+                    orderIndex: snapshot.orderIndex,
+                    isArchived: snapshot.isArchived,
+                    recurrenceRule: snapshot.recurrenceRule,
+                    isEvening: snapshot.isEvening,
+                    checklistJSON: snapshot.checklistJSON,
+                    focusSecondsLogged: snapshot.focusSecondsLogged
                 )
                 DataStore.shared.context.insert(restored)
                 if restored.reminderDate != nil {

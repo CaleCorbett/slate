@@ -11,7 +11,7 @@ public final class AutoMoveService {
         let calendar = Calendar.current
         let today = Date()
         
-        let descriptor = FetchDescriptor<TodoTask>(predicate: #Predicate { !$0.isArchived })
+        let descriptor = FetchDescriptor<TodoTask>(predicate: #Predicate { !$0.isArchived && $0.deletedDate == nil })
         guard let activeTasks = try? DataStore.shared.context.fetch(descriptor) else { return }
         
         var hasChanges = false
