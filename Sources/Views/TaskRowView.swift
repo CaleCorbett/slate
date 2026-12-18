@@ -487,16 +487,19 @@ public struct TaskRowView: View {
                     try? DataStore.shared.context.save()
                 }
             
-            // Clickable detected URLs in notes
+            // Clickable detected URLs in notes (safe schemes only, with full-URL tooltip)
             if !detectedURLs.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(detectedURLs, id: \.absoluteString) { url in
+                            let scheme = url.scheme?.lowercased() ?? ""
+                            let displayHost = url.host ?? url.absoluteString
+                            let labelText = (scheme == "https") ? displayHost : "\(scheme): \(displayHost)"
                             Link(destination: url) {
                                 HStack(spacing: 4) {
-                                    Image(systemName: "link")
+                                    Image(systemName: scheme == "mailto" || scheme == "message" ? "envelope" : "link")
                                         .font(.system(size: 9, weight: .bold))
-                                    Text(url.host ?? url.absoluteString)
+                                    Text(labelText)
                                         .font(.geist(.mono, size: 11))
                                         .lineLimit(1)
                                     Image(systemName: "arrow.up.right")
@@ -508,6 +511,7 @@ public struct TaskRowView: View {
                                 .background(SlateColors.hair)
                                 .clipShape(Capsule())
                             }
+                            .help(url.absoluteString)
                         }
                     }
                 }
@@ -817,10 +821,25 @@ public struct TaskRowView: View {
     
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     
+    private static let allowedNoteURLSchemes: Set<String> = ["https", "http", "mailto", "message"]
+    
     private var detectedURLs: [URL] {
         guard !draftNotes.isEmpty, let detector = Self.linkDetector else { return [] }
         let matches = detector.matches(in: draftNotes, options: [], range: NSRange(location: 0, length: draftNotes.utf16.count))
-        return matches.compactMap { $0.url }
+        var seen = Set<String>()
+        var safe: [URL] = []
+        for match in matches {
+            guard let url = match.url,
+                  let scheme = url.scheme?.lowercased(),
+                  Self.allowedNoteURLSchemes.contains(scheme) else { continue }
+            if (scheme == "http" || scheme == "https"), (url.host ?? "").isEmpty {
+                continue
+            }
+            if seen.insert(url.absoluteString).inserted {
+                safe.append(url)
+            }
+        }
+        return safe
     }
     
     private static let timeFormatter: DateFormatter = {
