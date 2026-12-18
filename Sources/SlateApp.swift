@@ -119,6 +119,19 @@ struct SlateApp: App {
             ]
             let recurrence = rawRecurrence.flatMap { allowedRecurrences.contains($0) ? $0 : nil }
             
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Add Task from External Link?"
+            var info = "List: \(list.title)\nTitle: \(title)"
+            if let notes, !notes.isEmpty {
+                let preview = String(notes.prefix(200))
+                info += "\nNotes: \(preview)\(notes.count > 200 ? "…" : "")"
+            }
+            alert.informativeText = info
+            alert.addButton(withTitle: "Add Task")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            
             store.addTask(title: title, to: list, notes: notes, isEvening: evening, recurrenceRule: recurrence)
             UndoToastManager.shared.showInfo("Added via URL: “\(title)”", targetList: list)
             
