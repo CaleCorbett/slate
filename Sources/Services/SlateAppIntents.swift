@@ -73,8 +73,8 @@ public struct ToggleTaskIntent: AppIntent {
     public func perform() async throws -> some IntentResult & ProvidesDialog {
         let all = DataStore.shared.todayTasks + DataStore.shared.nextTasks + DataStore.shared.somedayTasks
         if let match = all.first(where: { $0.title.localizedCaseInsensitiveContains(taskTitle) }) {
-            DataStore.shared.toggleTaskStatus(match)
-            return .result(dialog: "Updated “\(match.title)” to \(match.status.rawValue == 2 ? "Done" : "In Progress").")
+            DataStore.shared.closeOrReopenTask(match)
+            return .result(dialog: "Updated “\(match.title)” to \(match.status == .completed ? "Done" : "Incomplete").")
         } else {
             return .result(dialog: "No task matching “\(taskTitle)” found in Slate.")
         }

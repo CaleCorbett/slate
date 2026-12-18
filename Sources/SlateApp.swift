@@ -104,14 +104,20 @@ struct SlateApp: App {
         
         switch host {
         case "add":
-            let title = queryItems.first(where: { $0.name == "title" })?.value ?? ""
-            guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let rawTitle = (queryItems.first(where: { $0.name == "title" })?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawTitle.isEmpty else { return }
+            let title = String(rawTitle.prefix(500))
             
             let listParam = queryItems.first(where: { $0.name == "list" })?.value?.lowercased() ?? "today"
             let list = TaskListType(rawValue: listParam) ?? .today
-            let notes = queryItems.first(where: { $0.name == "notes" })?.value
+            let notes = queryItems.first(where: { $0.name == "notes" })?.value.map { String($0.prefix(10_000)) }
             let evening = queryItems.first(where: { $0.name == "evening" })?.value?.lowercased() == "true"
-            let recurrence = queryItems.first(where: { $0.name == "repeat" || $0.name == "recurrence" })?.value
+            let rawRecurrence = queryItems.first(where: { $0.name == "repeat" || $0.name == "recurrence" })?.value?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let allowedRecurrences: Set<String> = [
+                "daily", "every day", "weekdays", "every weekday", "weekly", "every week", "monthly", "every month",
+                "every monday", "every tuesday", "every wednesday", "every thursday", "every friday", "every saturday", "every sunday"
+            ]
+            let recurrence = rawRecurrence.flatMap { allowedRecurrences.contains($0) ? $0 : nil }
             
             store.addTask(title: title, to: list, notes: notes, isEvening: evening, recurrenceRule: recurrence)
             UndoToastManager.shared.showInfo("Added via URL: “\(title)”", targetList: list)
