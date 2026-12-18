@@ -58,6 +58,24 @@ public struct MainView: View {
                     .padding(.top, 20)
                     .padding(.bottom, 18)
                 
+                // Non-dismissible warning if persistent storage failed and fell back to in-memory
+                if store.isUsingInMemoryFallback {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.orange)
+                        Text("Temporary in-memory mode: Slate could not open its database on disk. Changes will not be saved after quitting.")
+                            .font(.geist(.medium, size: 12))
+                            .foregroundColor(SlateColors.primary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+                }
+                
                 // The 3 Signature Lists (or Single Focused Card)
                 GeometryReader { geo in
                     let isSingleFocus = (focusedList != nil)
