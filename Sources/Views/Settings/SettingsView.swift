@@ -1,8 +1,15 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 public struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var backupService = BackupService.shared
     @State private var showImportSheet = false
+    @State private var pendingRestoreRecord: BackupRecord? = nil
+    @State private var pendingRestoreExternalURL: URL? = nil
+    @State private var backupStatusMessage: String? = nil
+    @State private var backupErrorMessage: String? = nil
     
     public init() {}
     
@@ -231,6 +238,124 @@ public struct SettingsView: View {
                 .buttonStyle(.borderedProminent)
             }
             
+            Section("Automatic Backups & Restore") {
+                Toggle("Enable Automatic Backups", isOn: $settings.autoBackupEnabled)
+                
+                Picker("Backup Frequency", selection: $settings.autoBackupIntervalHours) {
+                    Text("Every hour").tag(1)
+                    Text("Every 6 hours").tag(6)
+                    Text("Every 12 hours").tag(12)
+                    Text("Daily").tag(24)
+                }
+                .disabled(!settings.autoBackupEnabled)
+                
+                Picker("Keep Last", selection: $settings.autoBackupRetentionCount) {
+                    Text("10 backups").tag(10)
+                    Text("30 backups").tag(30)
+                    Text("60 backups").tag(60)
+                    Text("90 backups").tag(90)
+                }
+                .disabled(!settings.autoBackupEnabled)
+                
+                HStack(spacing: 10) {
+                    Button {
+                        backupErrorMessage = nil
+                        do {
+                            try backupService.createBackup(allowEmpty: true)
+                            backupStatusMessage = "Backup saved just now."
+                        } catch {
+                            backupErrorMessage = error.localizedDescription
+                        }
+                    } label: {
+                        Label("Back Up Now", systemImage: "clock.arrow.circlepath")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    
+                    Button {
+                        openRestoreFilePicker()
+                    } label: {
+                        Label("Restore from File…", systemImage: "arrow.counterclockwise.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    
+                    Button {
+                        backupService.revealBackupsFolderInFinder()
+                    } label: {
+                        Label("Show Folder", systemImage: "folder")
+                    }
+                    .buttonStyle(.bordered)
+                }
+                
+                if let lastDate = backupService.lastBackupDate {
+                    Text("Last backup: \(lastDate.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundColor(SlateColors.secondary)
+                } else {
+                    Text("No automatic backups saved yet.")
+                        .font(.caption)
+                        .foregroundColor(SlateColors.secondary)
+                }
+                
+                if let msg = backupStatusMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
+                if let err = backupErrorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+                
+                if !backupService.backups.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Recent Snapshots (\(backupService.backups.count))")
+                            .font(.caption)
+                            .foregroundColor(SlateColors.secondary)
+                        
+                        ScrollView {
+                            LazyVStack(spacing: 6) {
+                                ForEach(backupService.backups) { record in
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(record.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                                    .font(.geist(.medium, size: 12))
+                                                    .foregroundColor(SlateColors.primary)
+                                                if record.isPreRestoreSafety {
+                                                    Text("Pre-restore")
+                                                        .font(.geist(.mono, size: 9.5))
+                                                        .foregroundColor(.orange)
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1)
+                                                        .background(Color.orange.opacity(0.14))
+                                                        .clipShape(Capsule())
+                                                }
+                                            }
+                                            Text("\(record.activeCount) active • \(record.archivedCount) archived • \(record.formattedSize)")
+                                                .font(.geist(.mono, size: 10.5))
+                                                .foregroundColor(SlateColors.secondary)
+                                        }
+                                        Spacer()
+                                        Button("Restore…") {
+                                            pendingRestoreRecord = record
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(SlateColors.hair.opacity(0.45))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 150)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            
             Section("Backup & Export") {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Export All To-Dos")
@@ -262,6 +387,71 @@ public struct SettingsView: View {
         .formStyle(.grouped)
         .sheet(isPresented: $showImportSheet) {
             ImportTasksSheet()
+        }
+        .onAppear {
+            backupService.refreshBackupsList()
+        }
+        .confirmationDialog(
+            "Restore Action Items from Backup?",
+            isPresented: Binding(
+                get: { pendingRestoreRecord != nil || pendingRestoreExternalURL != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        pendingRestoreRecord = nil
+                        pendingRestoreExternalURL = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Restore Missing Items (Safe Merge)") {
+                performRestore(mode: .mergeMissing)
+            }
+            Button("Replace All Items", role: .destructive) {
+                performRestore(mode: .replaceAll)
+            }
+            Button("Cancel", role: .cancel) {
+                pendingRestoreRecord = nil
+                pendingRestoreExternalURL = nil
+            }
+        } message: {
+            if let record = pendingRestoreRecord {
+                Text("Snapshot from \(record.createdAt.formatted(date: .abbreviated, time: .shortened)) (\(record.taskCount) total items). A safety backup of your current items will be created automatically before restoring.")
+            } else if let url = pendingRestoreExternalURL {
+                Text("File: \(url.lastPathComponent). A safety backup of your current items will be created automatically before restoring.")
+            } else {
+                Text("A safety backup of your current items will be created automatically before restoring.")
+            }
+        }
+    }
+    
+    private func openRestoreFilePicker() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Select a Slate JSON backup file to restore"
+        if panel.runModal() == .OK, let url = panel.url {
+            pendingRestoreExternalURL = url
+        }
+    }
+    
+    private func performRestore(mode: BackupRestoreMode) {
+        let targetURL = pendingRestoreRecord?.url ?? pendingRestoreExternalURL
+        pendingRestoreRecord = nil
+        pendingRestoreExternalURL = nil
+        guard let url = targetURL else { return }
+        
+        backupErrorMessage = nil
+        do {
+            let result = try backupService.restore(from: url, mode: mode)
+            if mode == .mergeMissing {
+                backupStatusMessage = "Restored \(result.restoredCount) missing item(s) (\(result.skippedCount) already present)."
+            } else {
+                backupStatusMessage = "Restored \(result.restoredCount) item(s) (previous state backed up)."
+            }
+        } catch {
+            backupErrorMessage = error.localizedDescription
         }
     }
     

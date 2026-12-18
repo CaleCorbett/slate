@@ -795,6 +795,71 @@ struct SmokeTestRunner {
         check(AIProvider.grok.defaultModels.contains("grok-2"), "Grok default models include grok-2")
         check(AIProvider.ollama.defaultModels.contains("llama3.2"), "Ollama default models include llama3.2")
 
+        // ----------------------------------------------------
+        // TEST 10: Periodic Local Backup & Restore Service
+        // ----------------------------------------------------
+        print("\n[10/10] Testing BackupService Snapshots, Retention, Merge & Replace Restore...")
+        let tempBackupDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("slate-backup-smoke-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempBackupDir) }
+        
+        let origAutoBackup = settings.autoBackupEnabled
+        let origBackupInterval = settings.autoBackupIntervalHours
+        let origBackupRetention = settings.autoBackupRetentionCount
+        settings.autoBackupEnabled = true
+        settings.autoBackupIntervalHours = 24
+        settings.autoBackupRetentionCount = 2
+        
+        let backupSvc = BackupService.shared
+        let totalBeforeBackup = Set((store.todayTasks + store.nextTasks + store.somedayTasks + store.archivedTasks + store.deletedTasks).map(\.id)).count
+        if let firstBackupURL = try? backupSvc.createBackup(in: tempBackupDir, store: store, allowEmpty: false, prune: true) {
+            check(FileManager.default.fileExists(atPath: firstBackupURL.path), "BackupService writes snapshot JSON file to disk")
+            let loaded = try? backupSvc.loadSnapshot(from: firstBackupURL)
+            check(loaded?.tasks.count == totalBeforeBackup, "Snapshot preserves all \(totalBeforeBackup) tasks (got \(loaded?.tasks.count ?? -1))")
+            
+            // Verify performBackupIfDue skips when a recent backup already exists
+            let skippedDue = backupSvc.performBackupIfDue(in: tempBackupDir, store: store)
+            check(skippedDue == nil, "performBackupIfDue skips when newest backup is within configured interval")
+            
+            // Verify retention pruning keeps at most autoBackupRetentionCount auto backups
+            _ = try? backupSvc.createBackup(in: tempBackupDir, store: store, allowEmpty: false, prune: true)
+            _ = try? backupSvc.createBackup(in: tempBackupDir, store: store, allowEmpty: false, prune: true)
+            let listed = backupSvc.listBackups(in: tempBackupDir).filter { !$0.isPreRestoreSafety }
+            check(listed.count == 2, "BackupService prunes old snapshots to retention count 2 (got \(listed.count))")
+            
+            // Verify merge restore recovers a permanently deleted task without overwriting existing ones
+            if let victim = store.todayTasks.first {
+                let victimID = victim.id
+                store.permanentlyDeleteTask(victim)
+                check(store.task(with: victimID) == nil, "Deleted victim task is gone before restore")
+                if let mergeResult = try? backupSvc.restore(from: firstBackupURL, mode: .mergeMissing, backupDirectory: tempBackupDir, store: store) {
+                    check(mergeResult.restoredCount == 1, "Merge restore recovers exactly 1 missing task (got \(mergeResult.restoredCount))")
+                    check(mergeResult.safetyBackupURL != nil, "Restore creates automatic pre-restore safety backup")
+                    check(store.task(with: victimID) != nil, "Recovered task is back in DataStore after merge restore")
+                } else {
+                    check(false, "Merge restore succeeded")
+                }
+            }
+            
+            // Verify replaceAll restore reverts newly added task and creates safety snapshot
+            let extraTask = store.addTask(title: "Temporary post-backup task", to: .today)
+            let extraID = extraTask?.id
+            if let replaceResult = try? backupSvc.restore(from: firstBackupURL, mode: .replaceAll, backupDirectory: tempBackupDir, store: store) {
+                check(replaceResult.restoredCount == totalBeforeBackup, "Replace restore restores exact snapshot count (\(totalBeforeBackup))")
+                if let extraID {
+                    check(store.task(with: extraID) == nil, "Replace restore removes task created after snapshot")
+                }
+            } else {
+                check(false, "Replace restore succeeded")
+            }
+        } else {
+            check(false, "BackupService.createBackup succeeded")
+        }
+        
+        settings.autoBackupEnabled = origAutoBackup
+        settings.autoBackupIntervalHours = origBackupInterval
+        settings.autoBackupRetentionCount = origBackupRetention
+
         // Restore original user settings
         settings.soundEffectsEnabled = origSound
         settings.allowInProgress = origAllowInProgress

@@ -12,6 +12,9 @@ struct SlateApp: App {
         FontManager.shared.registerCustomFonts()
         ServicesProvider.shared.registerServices()
         AgentBridgeService.shared.start()
+        if ProcessInfo.processInfo.environment["SLATE_IN_MEMORY_STORE"] != "1" {
+            BackupService.shared.startPeriodicBackups()
+        }
         DispatchQueue.main.async {
             if let icon = NSImage(named: "AppIcon") ?? (Bundle.main.path(forResource: "AppIcon", ofType: "icns").flatMap { NSImage(contentsOfFile: $0) }) {
                 NSApplication.shared.applicationIconImage = icon

@@ -213,6 +213,30 @@ public final class AppSettings: ObservableObject {
         }
     }
     
+    public var autoBackupEnabled: Bool {
+        willSet { if newValue != autoBackupEnabled { objectWillChange.send() } }
+        didSet {
+            guard oldValue != autoBackupEnabled else { return }
+            UserDefaults.standard.set(autoBackupEnabled, forKey: "autoBackupEnabled")
+        }
+    }
+    
+    public var autoBackupIntervalHours: Int {
+        willSet { if newValue != autoBackupIntervalHours { objectWillChange.send() } }
+        didSet {
+            guard oldValue != autoBackupIntervalHours else { return }
+            UserDefaults.standard.set(autoBackupIntervalHours, forKey: "autoBackupIntervalHours")
+        }
+    }
+    
+    public var autoBackupRetentionCount: Int {
+        willSet { if newValue != autoBackupRetentionCount { objectWillChange.send() } }
+        didSet {
+            guard oldValue != autoBackupRetentionCount else { return }
+            UserDefaults.standard.set(autoBackupRetentionCount, forKey: "autoBackupRetentionCount")
+        }
+    }
+    
     public static let streakDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
@@ -280,6 +304,9 @@ public final class AppSettings: ObservableObject {
         self.aiProvider = d.string(forKey: "aiProvider") ?? AIProvider.anthropic.rawValue
         self.aiModel = d.string(forKey: "aiModel") ?? "claude-3-7-sonnet-20250219"
         self.ollamaEndpoint = d.string(forKey: "ollamaEndpoint") ?? "http://localhost:11434"
+        self.autoBackupEnabled = d.object(forKey: "autoBackupEnabled") as? Bool ?? true
+        self.autoBackupIntervalHours = d.object(forKey: "autoBackupIntervalHours") as? Int ?? 24
+        self.autoBackupRetentionCount = d.object(forKey: "autoBackupRetentionCount") as? Int ?? 30
     }
     
     public var preferredColorScheme: ColorScheme? {
