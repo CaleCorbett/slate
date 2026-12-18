@@ -38,13 +38,14 @@ public final class FrontmostAppCaptureService {
         let appName = frontApp.localizedName ?? "Browser"
         var scriptSource: String? = nil
         
+        var isMailCapture = false
         switch bundleID.lowercased() {
         case "com.apple.safari":
             scriptSource = """
             tell application "Safari"
                 if (count of windows) > 0 and (count of tabs of front window) > 0 then
                     set currentTab to current tab of front window
-                    return (name of currentTab) & "|||" & (URL of currentTab)
+                    return {name of currentTab, URL of currentTab}
                 end if
             end tell
             """
@@ -61,18 +62,19 @@ public final class FrontmostAppCaptureService {
             tell application "\(appTarget)"
                 if (count of windows) > 0 then
                     set currentTab to active tab of front window
-                    return (title of currentTab) & "|||" & (URL of currentTab)
+                    return {title of currentTab, URL of currentTab}
                 end if
             end tell
             """
             
         case "com.apple.mail":
+            isMailCapture = true
             scriptSource = """
             tell application "Mail"
                 set sel to selection
                 if (count of sel) > 0 then
                     set msg to item 1 of sel
-                    return (subject of msg) & "|||message://" & (message id of msg)
+                    return {subject of msg, message id of msg}
                 end if
             end tell
             """
@@ -84,18 +86,35 @@ public final class FrontmostAppCaptureService {
         guard let source = scriptSource else { return nil }
         
         var errorDict: NSDictionary? = nil
-        if let script = NSAppleScript(source: source),
-           let result = script.executeAndReturnError(&errorDict).stringValue {
-            let parts = result.components(separatedBy: "|||")
-            if parts.count == 2 {
-                let title = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-                let url = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !url.isEmpty {
-                    let captured = CapturedContext(appName: appName, bundleID: bundleID, title: title, urlString: url)
-                    self.lastCapturedContext = captured
-                    return captured
-                }
+        if let script = NSAppleScript(source: source) {
+            let descriptor = script.executeAndReturnError(&errorDict)
+            guard descriptor.numberOfItems >= 2,
+                  let rawTitle = descriptor.atIndex(1)?.stringValue,
+                  let rawTarget = descriptor.atIndex(2)?.stringValue else {
+                return nil
             }
+            let title = String(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+            let trimmedTarget = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalURL: String
+            if isMailCapture {
+                guard !trimmedTarget.isEmpty,
+                      trimmedTarget.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                      let encoded = trimmedTarget.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                    return nil
+                }
+                finalURL = String("message://\(encoded)".prefix(2048))
+            } else {
+                guard let parsed = URL(string: trimmedTarget),
+                      let scheme = parsed.scheme?.lowercased(),
+                      (scheme == "http" || scheme == "https"),
+                      !(parsed.host ?? "").isEmpty else {
+                    return nil
+                }
+                finalURL = String(trimmedTarget.prefix(2048))
+            }
+            let captured = CapturedContext(appName: appName, bundleID: bundleID, title: title, urlString: finalURL)
+            self.lastCapturedContext = captured
+            return captured
         }
         
         return nil

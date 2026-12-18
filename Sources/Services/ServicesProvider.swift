@@ -13,9 +13,10 @@ public final class ServicesProvider: NSObject {
     }
     
     @objc public func handleSendToSlateService(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?) {
-        guard let text = pboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+        guard let rawText = pboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !rawText.isEmpty else {
             return
         }
+        let text = String(rawText.prefix(500))
         
         processIncomingText(text)
     }
