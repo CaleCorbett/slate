@@ -826,13 +826,14 @@ struct SmokeTestRunner {
             _ = try? backupSvc.createBackup(in: tempBackupDir, store: store, allowEmpty: false, prune: true)
             let listed = backupSvc.listBackups(in: tempBackupDir).filter { !$0.isPreRestoreSafety }
             check(listed.count == 2, "BackupService prunes old snapshots to retention count 2 (got \(listed.count))")
+            let activeSnapshotURL = listed.first?.url ?? firstBackupURL
             
             // Verify merge restore recovers a permanently deleted task without overwriting existing ones
             if let victim = store.todayTasks.first {
                 let victimID = victim.id
                 store.permanentlyDeleteTask(victim)
                 check(store.task(with: victimID) == nil, "Deleted victim task is gone before restore")
-                if let mergeResult = try? backupSvc.restore(from: firstBackupURL, mode: .mergeMissing, backupDirectory: tempBackupDir, store: store) {
+                if let mergeResult = try? backupSvc.restore(from: activeSnapshotURL, mode: .mergeMissing, backupDirectory: tempBackupDir, store: store) {
                     check(mergeResult.restoredCount == 1, "Merge restore recovers exactly 1 missing task (got \(mergeResult.restoredCount))")
                     check(mergeResult.safetyBackupURL != nil, "Restore creates automatic pre-restore safety backup")
                     check(store.task(with: victimID) != nil, "Recovered task is back in DataStore after merge restore")
@@ -844,7 +845,7 @@ struct SmokeTestRunner {
             // Verify replaceAll restore reverts newly added task and creates safety snapshot
             let extraTask = store.addTask(title: "Temporary post-backup task", to: .today)
             let extraID = extraTask?.id
-            if let replaceResult = try? backupSvc.restore(from: firstBackupURL, mode: .replaceAll, backupDirectory: tempBackupDir, store: store) {
+            if let replaceResult = try? backupSvc.restore(from: activeSnapshotURL, mode: .replaceAll, backupDirectory: tempBackupDir, store: store) {
                 check(replaceResult.restoredCount == totalBeforeBackup, "Replace restore restores exact snapshot count (\(totalBeforeBackup))")
                 if let extraID {
                     check(store.task(with: extraID) == nil, "Replace restore removes task created after snapshot")
@@ -911,6 +912,28 @@ struct SmokeTestRunner {
         check(!NotionTaskMapper.matchesOwnerFilter("Darwin", filter: "Cale"), "Owner filter 'Cale' excludes Darwin")
         check(NotionTaskMapper.matchesOwnerFilter(nil, filter: "CaleOrUnassigned"), "Owner filter 'CaleOrUnassigned' includes nil")
         check(NotionTaskMapper.matchesOwnerFilter("Darwin", filter: "All"), "Owner filter 'All' includes Darwin")
+
+        // ----------------------------------------------------
+        // TEST 12: EmailComposeService Detection & mailto URL Encoding
+        // ----------------------------------------------------
+        print("\n[12/12] Testing EmailComposeService Detection, Subject Cleanup & mailto Encoding...")
+        check(EmailComposeService.isEmailTask(title: "Send email Anne Woods calling out our connection"), "Detects 'Send email ...' as email task")
+        check(EmailComposeService.isEmailTask(title: "Reply to Sarah"), "Detects 'Reply to ...' as email task")
+        check(EmailComposeService.isEmailTask(title: "Follow up with Alex about deck"), "Detects 'Follow up with ...' as email task")
+        check(EmailComposeService.isEmailTask(title: "Share proposal", notes: "Contact jane@acme.com"), "Detects email address in notes")
+        check(!EmailComposeService.isEmailTask(title: "Pick up groceries", notes: "Milk and eggs"), "Non-email task returns false")
+        
+        let extractedAddr = EmailComposeService.extractRecipient(from: "Send email to jane.doe@acme.com about Q3")
+        check(extractedAddr == "jane.doe@acme.com", "Extracts email recipient from title")
+        
+        let suggestedSub = EmailComposeService.suggestSubject(for: "Send email to jane.doe@acme.com about Q3 plan")
+        check(suggestedSub == "About Q3 plan", "Strips leading email verb & address for subject (got '\(suggestedSub)')")
+        
+        let mailto = EmailComposeService.mailtoURL(recipient: "jane.doe@acme.com", subject: "Q3 Plan & Timeline", body: "Line 1\nLine 2")
+        check(mailto?.scheme == "mailto", "mailto URL uses mailto scheme")
+        check(mailto?.absoluteString.contains("jane.doe@acme.com") == true, "mailto URL includes recipient")
+        check(mailto?.absoluteString.contains("Q3%20Plan%20%26%20Timeline") == true, "mailto URL encodes spaces and ampersands cleanly")
+        check(mailto?.absoluteString.contains("+") == false, "mailto URL does not encode spaces as '+'")
 
         // Restore original user settings
         settings.soundEffectsEnabled = origSound

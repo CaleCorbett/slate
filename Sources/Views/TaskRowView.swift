@@ -231,6 +231,11 @@ public struct TaskRowView: View {
                 onOpenSheet()
             }
             Button {
+                EmailComposeService.composeEmail(for: task)
+            } label: {
+                Label("Create Email…", systemImage: "envelope")
+            }
+            Button {
                 breakDownWithAI()
             } label: {
                 Label("Break Down with AI (✨)", systemImage: "sparkles")
@@ -349,6 +354,29 @@ public struct TaskRowView: View {
                 .background(SlateColors.hair.opacity(0.6))
                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .help("Logged \(task.focusSecondsLogged / 60) minutes of focus")
+            }
+            
+            // One-click Email Compose button for tasks that need an email
+            if EmailComposeService.isEmailTask(task) {
+                Button(action: {
+                    EmailComposeService.composeEmail(for: task)
+                }) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "envelope")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        if isHovered || isSelected {
+                            Text("Email")
+                                .font(.geist(.mono, size: 10.5))
+                        }
+                    }
+                    .foregroundColor(SlateColors.primary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(SlateColors.hair)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Create email draft from this task")
             }
             
             // Hover Quick-Triage Actions (Linear / Superlist style)
@@ -664,6 +692,15 @@ public struct TaskRowView: View {
                 }
                 
                 Spacer()
+                
+                Button(action: { EmailComposeService.composeEmail(for: task) }) {
+                    Image(systemName: "envelope")
+                        .font(.system(size: 11))
+                        .foregroundColor(SlateColors.secondary)
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+                .help("Create email draft from this task")
                 
                 Button(action: onOpenSheet) {
                     Image(systemName: "slider.horizontal.3")
