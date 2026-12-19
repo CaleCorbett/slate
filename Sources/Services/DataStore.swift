@@ -60,6 +60,7 @@ public final class DataStore: ObservableObject {
         }
         
         seedStarterTasksIfNeeded()
+        normalizeExistingSourceNotes()
         reloadAll()
     }
     
@@ -204,6 +205,25 @@ public final class DataStore: ObservableObject {
         }
     }
     
+    /// Cleans verbose Plaud/Notion source boilerplate from existing notes in place without touching
+    /// `lastTouchedDate` so Notion sync state remains calm. Strictly idempotent.
+    public func normalizeExistingSourceNotes() {
+        let descriptor = FetchDescriptor<TodoTask>()
+        guard let allTasks = try? context.fetch(descriptor) else { return }
+        var changed = false
+        for task in allTasks {
+            guard let raw = task.notes, !raw.isEmpty else { continue }
+            let formatted = SourceNoteFormatter.format(notes: raw, notionPageID: task.notionPageID)
+            if formatted != raw {
+                task.notes = formatted
+                changed = true
+            }
+        }
+        if changed {
+            saveContext()
+        }
+    }
+
     public func reloadAll() {
         let moveCompleted = UserDefaults.standard.object(forKey: "moveCompletedToBottom") as? Bool ?? true
         

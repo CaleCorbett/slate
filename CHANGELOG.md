@@ -4,6 +4,13 @@ All notable changes to **Slate** are documented in this file.
 
 The format follows [Semantic Versioning](https://semver.org/). Prior to `2.0.0`, releases were not tagged; `2.0.0` consolidates the feature wave (PRs #33–#45), security/storage hardening waves (PRs #51–#59), and the workflow expansion shipped through December 2026.
 
+## [2.0.2] - 2026-12-19 (Build 65)
+
+### Improved
+- **Clean source attribution in task notes (`SourceNoteFormatter`)**: automatically strips verbose Plaud recording IDs, transcript prefixes, and `Meeting Recordings row: Untitled.` boilerplate from the top of task notes and appends a compact, hyperlinked `Source: [Plaud · 67:04](https://web.plaud.ai/file/...)` line (plus Notion/generic `From <Source>` URL support).
+- **Friendly clickable source pills** in expanded task rows display summarized labels (e.g., `Plaud · 67:04 ↗`) with full URL tooltips.
+- Runs idempotently on existing notes at startup and on incoming Notion syncs.
+
 ## [2.0.1] - 2026-12-19 (Build 64)
 
 ### Security

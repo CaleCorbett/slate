@@ -109,9 +109,9 @@ public enum NotionTaskMapper {
         let dueStart = ((props["Due"] as? [String: Any])?["date"] as? [String: Any])?["start"] as? String
         let dueDate = parseISODate(dueStart)
         
-        // Notes rich_text (fall back to Details if Notes is empty)
+        // Notes rich_text (strip verbose source boilerplate into compact hyperlinked Source line)
         let notesText = extractPlainText(from: props["Notes"], type: "rich_text")
-        let finalNotes = notesText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : notesText
+        let finalNotes = SourceNoteFormatter.format(notes: notesText, notionPageID: pageID)
         
         return NotionRemoteTask(
             pageID: pageID,
@@ -720,7 +720,7 @@ public final class NotionSyncService: ObservableObject {
         let mappedStatus = NotionTaskMapper.mapStatus(remote.statusName)
         local.status = mappedStatus.status
         local.isArchived = mappedStatus.isArchived || remote.isArchivedInNotion
-        local.notes = remote.notes
+        local.notes = SourceNoteFormatter.format(notes: remote.notes, notionPageID: remote.pageID)
         local.reminderDate = remote.dueDate
         local.notionLastEditedTime = remote.lastEditedTime
         local.lastTouchedDate = remote.lastEditedTime

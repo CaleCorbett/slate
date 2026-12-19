@@ -1003,6 +1003,27 @@ struct SmokeTestRunner {
             check(false, "Failed to insert feature smoke test task")
         }
 
+        // ----------------------------------------------------
+        // TEST 14: SourceNoteFormatter (Plaud / Notion / Hyperlink Summary)
+        // ----------------------------------------------------
+        print("\n[14/14] Testing SourceNoteFormatter...")
+        let rawPlaud = "From Plaud recording f_66e933c501f04c589b59e856e0dca536, transcript [67:04]. Meeting Recordings row: Untitled. Dec 18, 2026 career-community session. Cale told Larry he would get on his calendar."
+        let formattedPlaud = SourceNoteFormatter.format(notes: rawPlaud) ?? ""
+        check(formattedPlaud.hasPrefix("Dec 18, 2026 career-community session."), "Strips Plaud boilerplate from start of note")
+        check(formattedPlaud.contains("Source: [Plaud · 67:04](https://web.plaud.ai/file/f_66e933c501f04c589b59e856e0dca536)"), "Appends hyperlinked summarized Plaud source")
+        check(SourceNoteFormatter.format(notes: formattedPlaud) == formattedPlaud, "SourceNoteFormatter is strictly idempotent")
+
+        let plaudLinks = SourceNoteFormatter.extractNoteLinks(from: formattedPlaud)
+        check(plaudLinks.first?.label == "Plaud · 67:04", "extractNoteLinks returns friendly Markdown pill label")
+        check(plaudLinks.first?.isSourceLink == true, "extractNoteLinks marks Plaud link as source link")
+
+        let plainNote = "Goal: compare the two twins on likeness."
+        check(SourceNoteFormatter.format(notes: plainNote) == plainNote, "Leaves ordinary user notes untouched")
+
+        let rawPlaudRange = "From Plaud recording f_e53aa242ef7349ccbae2108c1e602c7c, transcript 00:12:13 to 00:12:21. Meeting Recordings row: Untitled. Dec 19, 2026 volunteer meeting."
+        let formattedRange = SourceNoteFormatter.format(notes: rawPlaudRange) ?? ""
+        check(formattedRange.contains("[Plaud · 00:12:13–00:12:21]"), "Formats transcript time ranges cleanly")
+
         // Restore original user settings
         settings.soundEffectsEnabled = origSound
         settings.allowInProgress = origAllowInProgress

@@ -520,19 +520,19 @@ public struct TaskRowView: View {
                     try? DataStore.shared.context.save()
                 }
             
-            // Clickable detected URLs in notes (safe schemes only, with full-URL tooltip)
-            if !detectedURLs.isEmpty {
+            // Clickable detected URLs in notes (supports Markdown source labels & safe schemes)
+            let noteLinks = SourceNoteFormatter.extractNoteLinks(from: draftNotes)
+            if !noteLinks.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(detectedURLs, id: \.absoluteString) { url in
-                            let scheme = url.scheme?.lowercased() ?? ""
-                            let displayHost = url.host ?? url.absoluteString
-                            let labelText = (scheme == "https") ? displayHost : "\(scheme): \(displayHost)"
-                            Link(destination: url) {
+                        ForEach(noteLinks) { item in
+                            let scheme = item.url.scheme?.lowercased() ?? ""
+                            let iconName = item.isSourceLink ? "waveform" : ((scheme == "mailto" || scheme == "message") ? "envelope" : "link")
+                            Link(destination: item.url) {
                                 HStack(spacing: 4) {
-                                    Image(systemName: scheme == "mailto" || scheme == "message" ? "envelope" : "link")
+                                    Image(systemName: iconName)
                                         .font(.system(size: 9, weight: .bold))
-                                    Text(labelText)
+                                    Text(item.label)
                                         .font(.geist(.mono, size: 11))
                                         .lineLimit(1)
                                     Image(systemName: "arrow.up.right")
@@ -544,7 +544,7 @@ public struct TaskRowView: View {
                                 .background(SlateColors.hair)
                                 .clipShape(Capsule())
                             }
-                            .help(url.absoluteString)
+                            .help(item.url.absoluteString)
                         }
                     }
                 }
