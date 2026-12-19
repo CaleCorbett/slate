@@ -21,6 +21,9 @@ public final class TodoTask: Identifiable {
     public var deletedDate: Date?
     public var notionPageID: String?
     public var notionLastEditedTime: Date?
+    public var snoozedUntil: Date?
+    public var waitingOn: String?
+    public var tagsRaw: String?
 
     public init(
         id: UUID = UUID(),
@@ -40,7 +43,10 @@ public final class TodoTask: Identifiable {
         focusSecondsLogged: Int = 0,
         deletedDate: Date? = nil,
         notionPageID: String? = nil,
-        notionLastEditedTime: Date? = nil
+        notionLastEditedTime: Date? = nil,
+        snoozedUntil: Date? = nil,
+        waitingOn: String? = nil,
+        tagsRaw: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -60,6 +66,9 @@ public final class TodoTask: Identifiable {
         self.deletedDate = deletedDate
         self.notionPageID = notionPageID
         self.notionLastEditedTime = notionLastEditedTime
+        self.snoozedUntil = snoozedUntil
+        self.waitingOn = waitingOn
+        self.tagsRaw = tagsRaw
     }
 
     public var list: TaskListType {
@@ -122,6 +131,59 @@ public final class TodoTask: Identifiable {
         guard !items.isEmpty else { return nil }
         let completed = items.filter(\.isCompleted).count
         return (completed, items.count)
+    }
+
+    public var isSnoozed: Bool {
+        guard let until = snoozedUntil, status != .completed, !isArchived, !isDeleted else { return false }
+        return until > Date()
+    }
+
+    public var isWaitingOn: Bool {
+        guard let w = waitingOn?.trimmingCharacters(in: .whitespacesAndNewlines), !w.isEmpty else { return false }
+        return status != .completed && !isArchived && !isDeleted
+    }
+
+    /// Combines explicit tags (`tagsRaw`) with inline `#tag` tokens found in `title` or `notes`.
+    public var tags: [String] {
+        var found: [String] = []
+        if let raw = tagsRaw, !raw.isEmpty {
+            for part in raw.split(separator: ",") {
+                let cleaned = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !cleaned.isEmpty && !found.contains(cleaned) {
+                    found.append(cleaned)
+                }
+            }
+        }
+        for tag in Self.extractInlineTags(from: title) + Self.extractInlineTags(from: notes ?? "") {
+            if !found.contains(tag) {
+                found.append(tag)
+            }
+        }
+        return found
+    }
+
+    public func setTags(_ values: [String]) {
+        let normalized = Array(
+            Set(values.map { $0.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "#"))).lowercased() }
+                .filter { !$0.isEmpty })
+        ).sorted()
+        tagsRaw = normalized.isEmpty ? nil : normalized.joined(separator: ",")
+    }
+
+    private static let inlineTagRegex = try? NSRegularExpression(pattern: #"(?:^|\s)#([A-Za-z][A-Za-z0-9_-]{0,30})"#, options: [])
+
+    public static func extractInlineTags(from text: String) -> [String] {
+        guard !text.isEmpty, let regex = inlineTagRegex else { return [] }
+        let ns = text as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        var results: [String] = []
+        for match in regex.matches(in: text, range: range) where match.numberOfRanges > 1 {
+            let tag = ns.substring(with: match.range(at: 1)).lowercased()
+            if !results.contains(tag) {
+                results.append(tag)
+            }
+        }
+        return results
     }
 }
 

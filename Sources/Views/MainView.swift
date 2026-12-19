@@ -8,6 +8,7 @@ public struct MainView: View {
     @ObservedObject private var hotKey = GlobalHotKeyManager.shared
     @ObservedObject private var toastManager = UndoToastManager.shared
     @ObservedObject private var focusFilter = FocusFilterService.shared
+    @ObservedObject private var notionSync = NotionSyncService.shared
     
     @State private var editingTask: TodoTask? = nil
     @State private var isShowingQuickAdd: Bool = false
@@ -17,6 +18,11 @@ public struct MainView: View {
     @State private var isShowingStaleReview: Bool = false
     @State private var isShowingCommandPalette: Bool = false
     @State private var isShowingImport: Bool = false
+    @State private var isShowingEODWrapUp: Bool = false
+    @State private var isShowingSearchBar: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var selectedTagFilter: String? = nil
+    @State private var isShowingConflictsPopover: Bool = false
     
     // Focus Mode, Multi-Selection & Keyboard Navigation State
     @State private var focusedList: TaskListType? = nil
@@ -76,6 +82,13 @@ public struct MainView: View {
                     .padding(.bottom, 10)
                 }
                 
+                // Optional Inline Search & #Tag Filter Bar
+                if isShowingSearchBar || !searchQuery.isEmpty || selectedTagFilter != nil || !store.snoozedTasks.isEmpty {
+                    inlineFilterBar
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 10)
+                }
+
                 // The 3 Signature Lists (or Single Focused Card)
                 GeometryReader { geo in
                     let isSingleFocus = (focusedList != nil)
@@ -95,7 +108,7 @@ public struct MainView: View {
                             ForEach(visibleLists) { listType in
                                 TaskListCardView(
                                     listType: listType,
-                                    tasks: store.tasks(for: listType),
+                                    tasks: filteredTasks(for: listType),
                                     selectedTaskIDs: selectedTaskIDs,
                                     expandedTaskID: expandedTaskID,
                                     isFocusedCard: focusedList == listType,
@@ -256,6 +269,9 @@ public struct MainView: View {
         .sheet(isPresented: $isShowingImport) {
             ImportTasksSheet()
         }
+        .sheet(isPresented: $isShowingEODWrapUp) {
+            EndOfDayWrapUpView()
+        }
         .preferredColorScheme(settings.preferredColorScheme)
         .onReceive(hotKey.$shouldOpenQuickAdd) { shouldOpen in
             if shouldOpen {
@@ -275,6 +291,7 @@ public struct MainView: View {
             }
         }
         .onAppear {
+            store.resurfaceSnoozedTasks()
             AutoMoveService.shared.performDailySweep()
             installKeyboardNavigationMonitor()
             checkFreshStartRitual()
@@ -344,6 +361,129 @@ public struct MainView: View {
     }
     
     // MARK: - Selection & Per-Group Select All Helpers
+
+    private func filteredTasks(for list: TaskListType) -> [TodoTask] {
+        var items = store.tasks(for: list)
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty {
+            items = items.filter {
+                $0.title.lowercased().contains(q)
+                    || ($0.notes?.lowercased().contains(q) ?? false)
+                    || ($0.waitingOn?.lowercased().contains(q) ?? false)
+                    || $0.tags.contains(where: { $0.contains(q.replacingOccurrences(of: "#", with: "")) })
+            }
+        }
+        if let tag = selectedTagFilter {
+            items = items.filter { $0.tags.contains(tag) }
+        }
+        return items
+    }
+
+    private var inlineFilterBar: some View {
+        HStack(spacing: 8) {
+            if isShowingSearchBar || !searchQuery.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundColor(SlateColors.secondary)
+                    TextField("Filter tasks, notes, or #tags…", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.geist(.regular, size: 12.5))
+                        .frame(maxWidth: 240)
+                    if !searchQuery.isEmpty {
+                        Button { searchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(SlateColors.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SlateColors.hair)
+                .clipShape(Capsule())
+            }
+
+            let tags = store.allActiveTags
+            if !tags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(tags, id: \.self) { tag in
+                            let isActive = (selectedTagFilter == tag)
+                            Button("#\(tag)") {
+                                selectedTagFilter = isActive ? nil : tag
+                            }
+                            .font(.geist(.mono, size: 11))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(isActive ? SlateColors.primary : SlateColors.hair)
+                            .foregroundColor(isActive ? SlateColors.primaryInverted : SlateColors.secondary)
+                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            Spacer()
+
+            if !store.snoozedTasks.isEmpty {
+                Button {
+                    for t in store.snoozedTasks {
+                        store.unsnoozeTask(t, moveToToday: true)
+                    }
+                    UndoToastManager.shared.showInfo("Unsnoozed all tasks to Today")
+                } label: {
+                    Label("\(store.snoozedTasks.count) Snoozed", systemImage: "moon.zzz")
+                        .font(.geist(.mono, size: 11))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(SlateColors.hair)
+                        .foregroundColor(SlateColors.secondary)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Click to unsnooze all back to Today")
+            }
+        }
+    }
+
+    private var notionConflictsPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Notion Sync Conflicts")
+                .font(.geist(.bold, size: 13))
+            ForEach(notionSync.pendingConflicts) { conflict in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Slate: \(conflict.localTitle)")
+                        .font(.geist(.medium, size: 12))
+                    Text("Notion: \(conflict.remote.title)")
+                        .font(.geist(.regular, size: 12))
+                        .foregroundColor(SlateColors.secondary)
+                    HStack(spacing: 8) {
+                        Button("Keep Slate") {
+                            Task { @MainActor in
+                                await notionSync.resolveConflict(conflict, useNotion: false)
+                            }
+                        }
+                        .controlSize(.small)
+                        Button("Keep Notion") {
+                            Task { @MainActor in
+                                await notionSync.resolveConflict(conflict, useNotion: true)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(8)
+                .background(SlateColors.hair.opacity(0.6))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
     
     private func handleTaskSelection(_ task: TodoTask, flags: NSEvent.ModifierFlags) {
         activeList = task.list
@@ -486,6 +626,78 @@ public struct MainView: View {
             
             // Header Action Buttons
             HStack(spacing: 8) {
+                // Notion Sync Status Pill
+                if settings.notionSyncEnabled {
+                    Button {
+                        if !notionSync.pendingConflicts.isEmpty {
+                            isShowingConflictsPopover.toggle()
+                        } else {
+                            Task { @MainActor in
+                                _ = await notionSync.syncNow()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if notionSync.isSyncing {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else if !notionSync.pendingConflicts.isEmpty {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.orange)
+                            } else if notionSync.lastErrorMessage != nil {
+                                Circle().fill(.red).frame(width: 6, height: 6)
+                            } else {
+                                Circle().fill(.green).frame(width: 6, height: 6)
+                            }
+                            Text(!notionSync.pendingConflicts.isEmpty ? "\(notionSync.pendingConflicts.count) conflict" : (notionSync.isSyncing ? "Syncing…" : "Notion"))
+                                .font(.geist(.medium, size: 11))
+                                .foregroundColor(SlateColors.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(SlateColors.hair)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $isShowingConflictsPopover) {
+                        notionConflictsPopover
+                    }
+                    .help(notionSync.lastErrorMessage ?? notionSync.lastStatusMessage ?? "Sync with Notion")
+                }
+
+                // Inline Search & Tags Toggle
+                Button(action: {
+                    withAnimation(SlateTheme.easeSpring) {
+                        isShowingSearchBar.toggle()
+                        if !isShowingSearchBar {
+                            searchQuery = ""
+                            selectedTagFilter = nil
+                        }
+                    }
+                }) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(isShowingSearchBar || selectedTagFilter != nil ? SlateColors.primary : SlateColors.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(SlateColors.hair)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Filter by Search / #tag (/)")
+
+                // End-of-Day Wrap-Up Ritual
+                Button(action: { isShowingEODWrapUp = true }) {
+                    Image(systemName: "moon.stars")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(SlateColors.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(SlateColors.hair)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("End-of-Day Wrap-Up")
+
                 // Command Palette Button
                 Button(action: {
                     withAnimation(SlateTheme.easeSpring) {
@@ -556,6 +768,7 @@ public struct MainView: View {
             legendItem(key: "⌘A", label: "Select All")
             legendItem(key: "⇧⌘↵", label: "Complete All in \((focusedList ?? activeList).title)")
             legendItem(key: "Space", label: "Cycle Status")
+            legendItem(key: "X·E·S", label: "Done·Edit·Snooze")
             legendItem(key: "1·2·3", label: "Move")
             legendItem(key: "⌘K", label: "Palette")
             legendItem(key: "^⌥Space", label: "Global Capture")
@@ -596,7 +809,7 @@ public struct MainView: View {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Ignore when modal overlays are open
-            if isShowingQuickAdd || isShowingCommandPalette || isShowingArchive || isShowingSettings || editingTask != nil {
+            if isShowingQuickAdd || isShowingCommandPalette || isShowingArchive || isShowingSettings || isShowingEODWrapUp || editingTask != nil {
                 return event
             }
             
@@ -728,6 +941,38 @@ public struct MainView: View {
                 if moveSelectedTasks(to: .next) { return nil }
             case 20: // "3" -> Move selected task(s) to Someday
                 if moveSelectedTasks(to: .someday) { return nil }
+            case 7: // "x" -> Complete / reopen selected task(s)
+                let batch = selectedTasks
+                if batch.count == 1, let single = batch.first {
+                    store.closeOrReopenTask(single)
+                    return nil
+                } else if batch.count > 1 {
+                    let allDone = batch.allSatisfy { $0.status == .completed }
+                    store.setStatus(allDone ? .incomplete : .completed, for: batch)
+                    return nil
+                }
+            case 14: // "e" -> Open full editor for primary selected task
+                if let id = lastSelectedTaskID ?? selectedTaskIDs.first,
+                   let target = store.task(with: id) {
+                    editingTask = target
+                    return nil
+                }
+            case 1: // "s" -> Snooze selected task(s) until tomorrow 9 AM
+                let batch = selectedTasks
+                if !batch.isEmpty {
+                    let cal = Calendar.current
+                    if let d = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: Date())),
+                       let t = cal.date(bySettingHour: 9, minute: 0, second: 0, of: d) {
+                        for item in batch { store.snoozeTask(item, until: t) }
+                        UndoToastManager.shared.showInfo("Snoozed \(batch.count) to tomorrow 9 AM")
+                        return nil
+                    }
+                }
+            case 44: // "/" -> Toggle inline search/tag filter bar
+                withAnimation(SlateTheme.easeSpring) {
+                    isShowingSearchBar = true
+                }
+                return nil
             default:
                 break
             }

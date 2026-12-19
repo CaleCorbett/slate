@@ -90,12 +90,7 @@ public struct TaskRowView: View {
                         .opacity(task.isStaleSomeday && !isCompleted && !isHovered ? 0.72 : 1.0)
                         .lineLimit(2)
                         .overlay(alignment: .leading) {
-                            Rectangle()
-                                .fill(SlateColors.secondary)
-                                .frame(height: 1.5)
-                                .scaleEffect(x: isCompleted ? 1.0 : 0.0, y: 1.0, anchor: .leading)
-                                .animation(SlateTheme.easeSpring, value: isCompleted)
-                                .allowsHitTesting(false)
+                            strikethroughOverlay(isCompleted: isCompleted)
                         }
                         .animation(SlateTheme.easeSpring, value: isCompleted)
                 }
@@ -232,9 +227,19 @@ public struct TaskRowView: View {
             }
             Button {
                 EmailComposeService.composeEmail(for: task)
+                if let recipient = EmailComposeService.extractRecipient(from: task.title + " " + (task.notes ?? "")) {
+                    DataStore.shared.markWaitingOn(task, person: recipient, followUpDays: 3)
+                    UndoToastManager.shared.showInfo("Email opened · Waiting on \(recipient) (follow up in 3d)")
+                }
+            } label: {
+                Label("Create Email & Follow Up in 3d…", systemImage: "envelope.badge")
+            }
+            Button {
+                EmailComposeService.composeEmail(for: task)
             } label: {
                 Label("Create Email…", systemImage: "envelope")
             }
+            snoozeAndScheduleMenuItems
             Button {
                 breakDownWithAI()
             } label: {
@@ -901,5 +906,78 @@ public struct TaskRowView: View {
     
     private func isOverdue(_ date: Date) -> Bool {
         task.status != .completed && date < Date()
+    }
+
+    @ViewBuilder
+    private var snoozeAndScheduleMenuItems: some View {
+        Menu {
+            Button("Tomorrow 9:00 AM") {
+                snoozeDays(1, label: "tomorrow 9 AM")
+            }
+            Button("In 3 Days") {
+                snoozeDays(3, label: "3 days")
+            }
+            Button("Next Week") {
+                snoozeDays(7, label: "1 week")
+            }
+            if task.isSnoozed {
+                Divider()
+                Button("Unsnooze Now") {
+                    DataStore.shared.unsnoozeTask(task)
+                }
+            }
+        } label: {
+            Label("Snooze Until…", systemImage: "moon.zzz")
+        }
+
+        if task.isWaitingOn {
+            Button {
+                DataStore.shared.clearWaitingOn(task)
+            } label: {
+                Label("Clear Waiting On", systemImage: "person.fill.xmark")
+            }
+        } else {
+            Button {
+                let who = EmailComposeService.extractRecipient(from: task.title + " " + (task.notes ?? "")) ?? "Reply"
+                DataStore.shared.markWaitingOn(task, person: who, followUpDays: 3)
+                UndoToastManager.shared.showInfo("Marked waiting on \(who)")
+            } label: {
+                Label("Mark Waiting On (3d Follow-Up)", systemImage: "hourglass")
+            }
+        }
+
+        Button {
+            Task { @MainActor in
+                let res = await CalendarPeekService.shared.createTimeBlock(for: task, durationMinutes: 30)
+                switch res {
+                case .success(let start):
+                    let df = DateFormatter()
+                    df.dateFormat = "h:mm a"
+                    UndoToastManager.shared.showInfo("Time-blocked 30m at \(df.string(from: start))")
+                case .failure(let err):
+                    UndoToastManager.shared.showInfo(err.localizedDescription)
+                }
+            }
+        } label: {
+            Label("Time-Block 30m on Calendar", systemImage: "calendar.badge.plus")
+        }
+    }
+
+    private func snoozeDays(_ days: Int, label: String) {
+        let cal = Calendar.current
+        let startOfToday = cal.startOfDay(for: Date())
+        guard let d = cal.date(byAdding: .day, value: days, to: startOfToday),
+              let t = cal.date(bySettingHour: 9, minute: 0, second: 0, of: d) else { return }
+        DataStore.shared.snoozeTask(task, until: t)
+        UndoToastManager.shared.showInfo("Snoozed for \(label)")
+    }
+
+    private func strikethroughOverlay(isCompleted: Bool) -> some View {
+        Rectangle()
+            .fill(SlateColors.secondary)
+            .frame(height: 1.5)
+            .scaleEffect(x: isCompleted ? 1.0 : 0.0, y: 1.0, anchor: .leading)
+            .animation(SlateTheme.easeSpring, value: isCompleted)
+            .allowsHitTesting(false)
     }
 }

@@ -24,6 +24,9 @@ public struct TaskSnapshot: Codable, Equatable, Sendable {
     public let deletedDate: Date?
     public let notionPageID: String?
     public let notionLastEditedTime: Date?
+    public let snoozedUntil: Date?
+    public let waitingOn: String?
+    public let tagsRaw: String?
     
     public init(from task: TodoTask) {
         self.id = task.id
@@ -44,6 +47,9 @@ public struct TaskSnapshot: Codable, Equatable, Sendable {
         self.deletedDate = task.deletedDate
         self.notionPageID = task.notionPageID
         self.notionLastEditedTime = task.notionLastEditedTime
+        self.snoozedUntil = task.snoozedUntil
+        self.waitingOn = task.waitingOn
+        self.tagsRaw = task.tagsRaw
     }
     
     public func toTodoTask() -> TodoTask {
@@ -65,7 +71,10 @@ public struct TaskSnapshot: Codable, Equatable, Sendable {
             focusSecondsLogged: focusSecondsLogged,
             deletedDate: deletedDate,
             notionPageID: notionPageID,
-            notionLastEditedTime: notionLastEditedTime
+            notionLastEditedTime: notionLastEditedTime,
+            snoozedUntil: snoozedUntil,
+            waitingOn: waitingOn,
+            tagsRaw: tagsRaw
         )
         // Preserve exact completionDate even if status setter touched it
         task.completionDate = completionDate
@@ -110,6 +119,26 @@ public struct BackupRestoreResult: Equatable, Sendable {
     public let skippedCount: Int
     public let removedCount: Int
     public let safetyBackupURL: URL?
+}
+
+public struct BackupDiffEntry: Identifiable, Equatable, Sendable {
+    public enum Kind: String, Sendable {
+        case missingInLive = "Deleted / Missing"
+        case changed = "Modified"
+    }
+    public let id: UUID
+    public let kind: Kind
+    public let snapshot: TaskSnapshot
+    public let liveTitle: String?
+    public let liveStatus: Int?
+}
+
+public struct BackupDiff: Equatable, Sendable {
+    public let backupURL: URL
+    public let missingInLive: [BackupDiffEntry]
+    public let modified: [BackupDiffEntry]
+    public let onlyInLiveCount: Int
+    public var allRestorable: [BackupDiffEntry] { missingInLive + modified }
 }
 
 public enum BackupError: LocalizedError {
@@ -490,6 +519,93 @@ public final class BackupService: ObservableObject {
             removedCount: removedCount,
             safetyBackupURL: safetyURL
         )
+    }
+
+    // MARK: - Diff & Selective Restore
+
+    public func computeDiff(from url: URL, store: DataStore? = nil) throws -> BackupDiff {
+        let targetStore = store ?? DataStore.shared
+        let snapshot = try loadSnapshot(from: url)
+        let liveTasks = fetchAllTasks(from: targetStore)
+        let liveByID = Dictionary(uniqueKeysWithValues: liveTasks.map { ($0.id, $0) })
+        let snapIDs = Set(snapshot.tasks.map(\.id))
+
+        var missing: [BackupDiffEntry] = []
+        var modified: [BackupDiffEntry] = []
+
+        for snap in snapshot.tasks {
+            guard let live = liveByID[snap.id] else {
+                missing.append(BackupDiffEntry(id: snap.id, kind: .missingInLive, snapshot: snap, liveTitle: nil, liveStatus: nil))
+                continue
+            }
+            let diffFound = (live.title != snap.title)
+                || (live.rawStatus != snap.rawStatus)
+                || (live.rawList != snap.rawList)
+                || (live.notes != snap.notes)
+                || (live.isArchived != snap.isArchived)
+            if diffFound {
+                modified.append(BackupDiffEntry(id: snap.id, kind: .changed, snapshot: snap, liveTitle: live.title, liveStatus: live.rawStatus))
+            }
+        }
+
+        let onlyInLive = liveTasks.filter { !snapIDs.contains($0.id) }.count
+        return BackupDiff(backupURL: url, missingInLive: missing, modified: modified, onlyInLiveCount: onlyInLive)
+    }
+
+    @discardableResult
+    public func restoreSelectedTasks(
+        ids: Set<UUID>,
+        from url: URL,
+        store: DataStore? = nil,
+        backupDirectory: URL? = nil
+    ) throws -> BackupRestoreResult {
+        guard !ids.isEmpty else {
+            return BackupRestoreResult(restoredCount: 0, skippedCount: 0, removedCount: 0, safetyBackupURL: nil)
+        }
+        let targetStore = store ?? DataStore.shared
+        let targetDir = backupDirectory ?? Self.defaultBackupDirectory
+        let snapshot = try loadSnapshot(from: url)
+        let existingTasks = fetchAllTasks(from: targetStore)
+        let existingByID = Dictionary(uniqueKeysWithValues: existingTasks.map { ($0.id, $0) })
+
+        var safetyURL: URL? = nil
+        if !existingTasks.isEmpty {
+            safetyURL = try? createBackup(in: targetDir, store: targetStore, prefix: Self.preRestorePrefix, allowEmpty: false, prune: true)
+        }
+
+        var restoredCount = 0
+        for snap in snapshot.tasks where ids.contains(snap.id) {
+            if let existing = existingByID[snap.id] {
+                existing.title = snap.title
+                existing.rawList = snap.rawList
+                existing.rawStatus = snap.rawStatus
+                existing.notes = snap.notes
+                existing.reminderDate = snap.reminderDate
+                existing.completionDate = snap.completionDate
+                existing.orderIndex = snap.orderIndex
+                existing.isArchived = snap.isArchived
+                existing.recurrenceRule = snap.recurrenceRule
+                existing.isEvening = snap.isEvening
+                existing.checklistJSON = snap.checklistJSON
+                existing.lastTouchedDate = snap.lastTouchedDate ?? snap.creationDate
+                existing.deletedDate = snap.deletedDate
+                existing.snoozedUntil = snap.snoozedUntil
+                existing.waitingOn = snap.waitingOn
+                existing.tagsRaw = snap.tagsRaw
+            } else {
+                targetStore.context.insert(snap.toTodoTask())
+            }
+            restoredCount += 1
+        }
+
+        targetStore.saveContext()
+        targetStore.reloadAll()
+        if backupDirectory == nil {
+            refreshBackupsList()
+        }
+        SoundManager.shared.play(.notification)
+        UndoToastManager.shared.showInfo("Restored \(restoredCount) selected to-do\(restoredCount == 1 ? "" : "s")")
+        return BackupRestoreResult(restoredCount: restoredCount, skippedCount: 0, removedCount: 0, safetyBackupURL: safetyURL)
     }
     
     public func revealBackupsFolderInFinder() {

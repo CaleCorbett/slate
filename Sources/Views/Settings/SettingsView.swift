@@ -9,6 +9,7 @@ public struct SettingsView: View {
     @State private var showImportSheet = false
     @State private var pendingRestoreRecord: BackupRecord? = nil
     @State private var pendingRestoreExternalURL: URL? = nil
+    @State private var activeBackupDiff: BackupDiff? = nil
     @State private var backupStatusMessage: String? = nil
     @State private var backupErrorMessage: String? = nil
     @State private var notionTokenInput: String = ""
@@ -467,6 +468,16 @@ public struct SettingsView: View {
                                                 .foregroundColor(SlateColors.secondary)
                                         }
                                         Spacer()
+                                        Button("Compare…") {
+                                            do {
+                                                let diff = try backupService.computeDiff(from: record.url)
+                                                activeBackupDiff = diff
+                                            } catch {
+                                                backupErrorMessage = error.localizedDescription
+                                            }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
                                         Button("Restore…") {
                                             pendingRestoreRecord = record
                                         }
@@ -517,6 +528,12 @@ public struct SettingsView: View {
         .formStyle(.grouped)
         .sheet(isPresented: $showImportSheet) {
             ImportTasksSheet()
+        }
+        .sheet(item: Binding(
+            get: { activeBackupDiff.map { IdentifiedBackupDiff(diff: $0) } },
+            set: { activeBackupDiff = $0?.diff }
+        )) { wrapper in
+            BackupDiffSheet(diff: wrapper.diff)
         }
         .onAppear {
             backupService.refreshBackupsList()

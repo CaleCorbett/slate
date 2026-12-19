@@ -935,6 +935,74 @@ struct SmokeTestRunner {
         check(mailto?.absoluteString.contains("Q3%20Plan%20%26%20Timeline") == true, "mailto URL encodes spaces and ampersands cleanly")
         check(mailto?.absoluteString.contains("+") == false, "mailto URL does not encode spaces as '+'")
 
+        // ----------------------------------------------------
+        // TEST 13: Snooze, Waiting On, #Tags, Backup Diff, Time-Block & Widget Snapshot
+        // ----------------------------------------------------
+        print("\n[13/13] Testing Snooze, Waiting On, #Tags, Backup Diff, Time-Block & Widget Snapshot...")
+        if let fTask = store.addTask(title: "Review roadmap #work #planning", to: .today, notes: "Check with #exec") {
+            check(fTask.tags.contains("work") && fTask.tags.contains("planning") && fTask.tags.contains("exec"), "Inline #tag extraction parses title and notes tags")
+            fTask.setTags(["custom", "#Tag2"])
+            check(fTask.tags.contains("custom") && fTask.tags.contains("tag2"), "setTags normalizes explicit tags")
+            
+            // Snooze hides task from active Today list & puts in snoozedTasks
+            let future = Date().addingTimeInterval(3600 * 24)
+            store.snoozeTask(fTask, until: future)
+            check(store.snoozedTasks.contains(where: { $0.id == fTask.id }), "Snoozed task appears in store.snoozedTasks")
+            check(!store.todayTasks.contains(where: { $0.id == fTask.id }), "Snoozed task is hidden from active todayTasks")
+            
+            // Resurface past snooze moves task back to Today
+            fTask.snoozedUntil = Date().addingTimeInterval(-60)
+            let resurfaced = store.resurfaceSnoozedTasks()
+            check(resurfaced >= 1, "resurfaceSnoozedTasks brings due snoozed task back")
+            check(store.todayTasks.contains(where: { $0.id == fTask.id }), "Resurfaced task is back in todayTasks")
+            
+            // Waiting On + follow-up snooze
+            store.markWaitingOn(fTask, person: "alex@example.com", followUpDays: 3)
+            check(fTask.isWaitingOn && fTask.waitingOn == "alex@example.com", "markWaitingOn sets person and active waiting state")
+            store.unsnoozeTask(fTask, moveToToday: true)
+            store.clearWaitingOn(fTask)
+            check(!fTask.isWaitingOn, "clearWaitingOn clears waiting state")
+            
+            // Widget snapshot payload
+            let widgetPayload = WidgetSnapshotService.makePayload(todayTasks: store.todayTasks)
+            check(widgetPayload.totalCount == store.todayTasks.count, "WidgetSnapshotService payload matches todayTasks count")
+            
+            // Calendar next open slot skips existing timed events
+            let calSvc = CalendarPeekService.shared
+            let now = Date()
+            calSvc.setMockEvents([
+                CalendarEventItem(title: "Busy", startDate: now, endDate: now.addingTimeInterval(3600))
+            ])
+            let slot = calSvc.findNextOpenSlot(durationMinutes: 30, from: now)
+            check(slot.start >= now.addingTimeInterval(3600), "findNextOpenSlot avoids overlapping timed event")
+            calSvc.setMockEvents([])
+            
+            // Backup diff & selective restore
+            let diffDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("slate-diff-smoke-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: diffDir) }
+            if let snapURL = try? backupSvc.createBackup(in: diffDir, store: store, allowEmpty: false, prune: false) {
+                let targetID = fTask.id
+                fTask.title = "Modified title locally"
+                store.saveContext()
+                if let diff = try? backupSvc.computeDiff(from: snapURL, store: store) {
+                    check(diff.modified.contains(where: { $0.id == targetID }), "computeDiff detects modified task")
+                    if let selRes = try? backupSvc.restoreSelectedTasks(ids: [targetID], from: snapURL, store: store, backupDirectory: diffDir) {
+                        check(selRes.restoredCount == 1, "restoreSelectedTasks restores 1 targeted task")
+                        check(store.task(with: targetID)?.title == "Review roadmap #work #planning", "Selective restore reverts targeted task title")
+                    } else {
+                        check(false, "restoreSelectedTasks succeeded")
+                    }
+                } else {
+                    check(false, "computeDiff succeeded")
+                }
+            }
+            
+            store.permanentlyDeleteTask(fTask)
+        } else {
+            check(false, "Failed to insert feature smoke test task")
+        }
+
         // Restore original user settings
         settings.soundEffectsEnabled = origSound
         settings.allowInProgress = origAllowInProgress

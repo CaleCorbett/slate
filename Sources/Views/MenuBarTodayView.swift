@@ -25,6 +25,17 @@ public struct MenuBarTodayView: View {
                 
                 Spacer()
                 
+                if !store.snoozedTasks.isEmpty {
+                    Text("\(store.snoozedTasks.count)z")
+                        .font(.geist(.mono, size: 10))
+                        .foregroundColor(SlateColors.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(SlateColors.hair)
+                        .clipShape(Capsule())
+                        .help("\(store.snoozedTasks.count) snoozed task(s)")
+                }
+
                 HStack(spacing: 5) {
                     if !todayTasks.isEmpty {
                         ZStack {

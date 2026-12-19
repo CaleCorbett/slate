@@ -16,6 +16,7 @@ public final class DataStore: ObservableObject {
     public private(set) var somedayTasks: [TodoTask] = []
     public private(set) var archivedTasks: [TodoTask] = []
     public private(set) var deletedTasks: [TodoTask] = []
+    public private(set) var snoozedTasks: [TodoTask] = []
     public private(set) var todayRemainingCount: Int = 0
     public private(set) var todayTotalCount: Int = 0
     public private(set) var isUsingInMemoryFallback: Bool = false
@@ -221,19 +222,111 @@ public final class DataStore: ObservableObject {
                 sortBy: [SortDescriptor(\.deletedDate, order: .reverse)]
             )
             let fetchedTrash = try context.fetch(trashDesc)
+
+            let now = Date()
+            let allActive = fetchedToday + fetchedNext + fetchedSomeday
+            let fetchedSnoozed = allActive
+                .filter { task in
+                    if let until = task.snoozedUntil, task.status != .completed {
+                        return until > now
+                    }
+                    return false
+                }
+                .sorted { ($0.snoozedUntil ?? .distantFuture) < ($1.snoozedUntil ?? .distantFuture) }
+            let visibleToday = fetchedToday.filter { !($0.snoozedUntil.map { $0 > now } ?? false) || $0.status == .completed }
+            let visibleNext = fetchedNext.filter { !($0.snoozedUntil.map { $0 > now } ?? false) || $0.status == .completed }
+            let visibleSomeday = fetchedSomeday.filter { !($0.snoozedUntil.map { $0 > now } ?? false) || $0.status == .completed }
             
             objectWillChange.send()
-            self.todayTasks = fetchedToday
-            self.nextTasks = fetchedNext
-            self.somedayTasks = fetchedSomeday
-            self.todayTotalCount = fetchedToday.count
-            self.todayRemainingCount = fetchedToday.filter { $0.status != .completed }.count
+            self.todayTasks = visibleToday
+            self.nextTasks = visibleNext
+            self.somedayTasks = visibleSomeday
+            self.snoozedTasks = fetchedSnoozed
+            self.todayTotalCount = visibleToday.count
+            self.todayRemainingCount = visibleToday.filter { $0.status != .completed }.count
             self.archivedTasks = fetchedArchived
             self.deletedTasks = fetchedTrash
+            WidgetSnapshotService.writeSnapshotIfPersistent(todayTasks: visibleToday)
         } catch {
             // Preserve existing in-memory lists instead of silently wiping the UI to empty arrays.
             NSLog("[Slate] DataStore.reloadAll() fetch failed: %@", String(describing: error))
         }
+    }
+
+    // MARK: - Snooze, Waiting On & Tag Helpers
+
+    public func snoozeTask(_ task: TodoTask, until date: Date) {
+        task.snoozedUntil = date
+        task.lastTouchedDate = Date()
+        saveContext()
+        reloadAll()
+    }
+
+    public func unsnoozeTask(_ task: TodoTask, moveToToday: Bool = true) {
+        task.snoozedUntil = nil
+        if moveToToday {
+            task.list = .today
+        }
+        task.lastTouchedDate = Date()
+        saveContext()
+        reloadAll()
+    }
+
+    @discardableResult
+    public func resurfaceSnoozedTasks(now: Date = Date()) -> Int {
+        let descriptor = FetchDescriptor<TodoTask>(
+            predicate: #Predicate<TodoTask> { task in
+                !task.isArchived && task.deletedDate == nil && task.snoozedUntil != nil
+            }
+        )
+        guard let candidates = try? context.fetch(descriptor) else { return 0 }
+        var resurfaced = 0
+        for task in candidates {
+            if let until = task.snoozedUntil, until <= now {
+                task.snoozedUntil = nil
+                task.list = .today
+                task.lastTouchedDate = now
+                resurfaced += 1
+            }
+        }
+        if resurfaced > 0 {
+            saveContext()
+            reloadAll()
+        }
+        return resurfaced
+    }
+
+    public func markWaitingOn(_ task: TodoTask, person: String, followUpDays: Int = 3) {
+        let trimmed = person.trimmingCharacters(in: .whitespacesAndNewlines)
+        task.waitingOn = trimmed.isEmpty ? "Reply" : trimmed
+        if followUpDays > 0 {
+            let cal = Calendar.current
+            let base = cal.startOfDay(for: Date())
+            if let target = cal.date(byAdding: .day, value: followUpDays, to: base),
+               let nineAM = cal.date(bySettingHour: 9, minute: 0, second: 0, of: target) {
+                task.snoozedUntil = nineAM
+            }
+        }
+        task.lastTouchedDate = Date()
+        saveContext()
+        reloadAll()
+    }
+
+    public func clearWaitingOn(_ task: TodoTask) {
+        task.waitingOn = nil
+        task.lastTouchedDate = Date()
+        saveContext()
+        reloadAll()
+    }
+
+    public var allActiveTags: [String] {
+        var set = Set<String>()
+        for task in (todayTasks + nextTasks + somedayTasks + snoozedTasks) {
+            for tag in task.tags {
+                set.insert(tag)
+            }
+        }
+        return set.sorted()
     }
     
     public var carryoverTodayTasks: [TodoTask] {

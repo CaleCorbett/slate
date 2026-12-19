@@ -117,6 +117,74 @@ public final class CalendarPeekService: ObservableObject {
     public func setMockEvents(_ events: [CalendarEventItem]) {
         self.todayEvents = events
     }
+
+    // MARK: - Time-Blocking Helpers
+
+    /// Finds the next open non-all-day slot today starting from `from` (rounded up to the next 15-min mark).
+    public func findNextOpenSlot(durationMinutes: Int = 30, from referenceDate: Date = Date()) -> (start: Date, end: Date) {
+        let cal = Calendar.current
+        let duration = TimeInterval(max(15, durationMinutes) * 60)
+        let minute = cal.component(.minute, from: referenceDate)
+        let remainder = minute % 15
+        let addMinutes = remainder == 0 ? 15 : (15 - remainder)
+        var cursor = cal.date(byAdding: .minute, value: addMinutes, to: referenceDate) ?? referenceDate
+        if let secZero = cal.date(bySetting: .second, value: 0, of: cursor) {
+            cursor = secZero
+        }
+
+        let timedEvents = todayEvents
+            .filter { !$0.isAllDay }
+            .sorted { $0.startDate < $1.startDate }
+
+        for event in timedEvents {
+            let candidateEnd = cursor.addingTimeInterval(duration)
+            if candidateEnd <= event.startDate {
+                return (cursor, candidateEnd)
+            }
+            if cursor < event.endDate {
+                cursor = event.endDate
+            }
+        }
+        return (cursor, cursor.addingTimeInterval(duration))
+    }
+
+    /// Creates a real calendar event in the user's default calendar to time-block a task.
+    public func createTimeBlock(
+        for task: TodoTask,
+        durationMinutes: Int = 30,
+        startDate: Date? = nil
+    ) async -> Result<Date, Error> {
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+            let slot = findNextOpenSlot(durationMinutes: durationMinutes)
+            return .success(startDate ?? slot.start)
+        }
+
+        if !hasCalendarAccess {
+            let granted = await requestCalendarAccess()
+            guard granted else {
+                return .failure(NSError(domain: "SlateCalendar", code: 1, userInfo: [NSLocalizedDescriptionKey: "Calendar access was denied."]))
+            }
+        }
+
+        let slot = findNextOpenSlot(durationMinutes: durationMinutes)
+        let start = startDate ?? slot.start
+        let end = start.addingTimeInterval(TimeInterval(max(15, durationMinutes) * 60))
+
+        let event = EKEvent(eventStore: eventStore)
+        event.title = task.title
+        event.startDate = start
+        event.endDate = end
+        event.notes = task.notes
+        event.calendar = eventStore.defaultCalendarForNewEvents
+
+        do {
+            try eventStore.save(event, span: .thisEvent)
+            reloadEvents()
+            return .success(start)
+        } catch {
+            return .failure(error)
+        }
+    }
     
     private func startPeriodicRefresh() {
         refreshTimer = Timer.publish(every: 900, on: .main, in: .common)

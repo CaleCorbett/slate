@@ -276,6 +276,15 @@ public struct NotionSyncSummary: Equatable, Sendable {
     public let updatedInNotion: Int
 }
 
+public struct NotionSyncConflict: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let pageID: String
+    public let localTitle: String
+    public let localList: TaskListType
+    public let localStatus: TaskStatus
+    public let remote: NotionRemoteTask
+}
+
 // MARK: - Two-Way Notion Sync Service
 
 @MainActor
@@ -286,6 +295,7 @@ public final class NotionSyncService: ObservableObject {
     @Published public private(set) var lastSyncDate: Date? = nil
     @Published public private(set) var lastStatusMessage: String? = nil
     @Published public private(set) var lastErrorMessage: String? = nil
+    @Published public private(set) var pendingConflicts: [NotionSyncConflict] = []
     
     private static let apiBase = "https://api.notion.com/v1"
     private static let notionVersion = "2022-06-28"
@@ -410,8 +420,26 @@ public final class NotionSyncService: ObservableObject {
                 if let local = localByPageID[remote.pageID] {
                     let localMod = local.lastTouchedDate ?? local.creationDate
                     let notionKnownMod = local.notionLastEditedTime ?? .distantPast
+                    let remoteChanged = remote.lastEditedTime > notionKnownMod.addingTimeInterval(2)
+                    let localChanged = localMod > notionKnownMod.addingTimeInterval(2)
+                    let remoteMappedStatus = NotionTaskMapper.mapStatus(remote.statusName)
+                    let contentDiffers = (local.title != remote.title)
+                        || (local.status != remoteMappedStatus.status)
+                        || (local.list != NotionTaskMapper.mapList(priority: remote.priority, dueDate: remote.dueDate))
                     
-                    if remote.lastEditedTime > notionKnownMod.addingTimeInterval(2) && remote.lastEditedTime >= localMod {
+                    if remoteChanged && localChanged && contentDiffers && local.notionLastEditedTime != nil && local.deletedDate == nil {
+                        // True dual-side edit -> surface in Conflict Picker UI
+                        if !pendingConflicts.contains(where: { $0.id == local.id }) {
+                            pendingConflicts.append(NotionSyncConflict(
+                                id: local.id,
+                                pageID: remote.pageID,
+                                localTitle: local.title,
+                                localList: local.list,
+                                localStatus: local.status,
+                                remote: remote
+                            ))
+                        }
+                    } else if remoteChanged && remote.lastEditedTime >= localMod {
                         // Notion is newer -> pull into Slate
                         applyRemote(remote, to: local)
                         updatedFromNotion += 1
@@ -481,6 +509,28 @@ public final class NotionSyncService: ObservableObject {
         }
     }
     
+    // MARK: - Conflict Resolution
+
+    public func resolveConflict(_ conflict: NotionSyncConflict, useNotion: Bool, store: DataStore? = nil) async {
+        let targetStore = store ?? DataStore.shared
+        defer { pendingConflicts.removeAll { $0.id == conflict.id } }
+        guard let local = targetStore.task(with: conflict.id) else { return }
+
+        if useNotion {
+            isApplyingRemoteChanges = true
+            defer { isApplyingRemoteChanges = false }
+            applyRemote(conflict.remote, to: local)
+            targetStore.saveContext()
+            targetStore.reloadAll()
+        } else {
+            guard let (token, _) = try? requireTokenAndDB() else { return }
+            if let edited = try? await updateRemotePage(pageID: conflict.pageID, for: local, token: token) {
+                local.notionLastEditedTime = edited
+                targetStore.saveContext()
+            }
+        }
+    }
+
     // MARK: - Incremental Push Hooks (called from DataStore)
     
     public func pushTaskIfEnabled(_ task: TodoTask) {
