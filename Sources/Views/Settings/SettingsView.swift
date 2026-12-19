@@ -5,11 +5,16 @@ import UniformTypeIdentifiers
 public struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var backupService = BackupService.shared
+    @ObservedObject private var notionSync = NotionSyncService.shared
     @State private var showImportSheet = false
     @State private var pendingRestoreRecord: BackupRecord? = nil
     @State private var pendingRestoreExternalURL: URL? = nil
     @State private var backupStatusMessage: String? = nil
     @State private var backupErrorMessage: String? = nil
+    @State private var notionTokenInput: String = ""
+    @State private var hasNotionToken: Bool = false
+    @State private var isTestingNotion: Bool = false
+    @State private var notionTestMessage: String? = nil
     
     public init() {}
     
@@ -238,6 +243,131 @@ public struct SettingsView: View {
                 .buttonStyle(.borderedProminent)
             }
             
+            Section("Notion Task Database Sync") {
+                Toggle("Enable Two-Way Notion Sync", isOn: Binding(
+                    get: { settings.notionSyncEnabled },
+                    set: { enabled in
+                        settings.notionSyncEnabled = enabled
+                        if enabled {
+                            notionSync.startPeriodicSync()
+                        } else {
+                            notionSync.stopPeriodicSync()
+                        }
+                    }
+                ))
+                
+                TextField("Database ID", text: $settings.notionDatabaseID)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.geist(.mono, size: 11.5))
+                
+                HStack {
+                    SecureField(hasNotionToken ? "••••••••••••••••••••••••" : "Paste Notion Integration Token (ntn_...)", text: $notionTokenInput)
+                        .textFieldStyle(.roundedBorder)
+                    
+                    Button("Save") {
+                        if notionSync.saveToken(notionTokenInput) {
+                            notionTokenInput = ""
+                            hasNotionToken = true
+                            notionTestMessage = "Token saved to macOS Keychain."
+                            if settings.notionSyncEnabled {
+                                notionSync.startPeriodicSync()
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(notionTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    
+                    if hasNotionToken {
+                        Button("Clear") {
+                            notionSync.clearToken()
+                            hasNotionToken = false
+                            settings.notionSyncEnabled = false
+                            notionSync.stopPeriodicSync()
+                            notionTestMessage = "Token removed from Keychain."
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                
+                Picker("Owner Filter", selection: $settings.notionOwnerFilter) {
+                    Text("Cale only").tag("Cale")
+                    Text("Cale & Unassigned").tag("CaleOrUnassigned")
+                    Text("All Owners").tag("All")
+                }
+                
+                Picker("Sync Interval", selection: Binding(
+                    get: { settings.notionSyncIntervalMinutes },
+                    set: { val in
+                        settings.notionSyncIntervalMinutes = val
+                        if settings.notionSyncEnabled {
+                            notionSync.startPeriodicSync()
+                        }
+                    }
+                )) {
+                    Text("Every 1 minute").tag(1)
+                    Text("Every 5 minutes").tag(5)
+                    Text("Every 15 minutes").tag(15)
+                    Text("Every 30 minutes").tag(30)
+                }
+                
+                HStack(spacing: 10) {
+                    Button {
+                        isTestingNotion = true
+                        notionTestMessage = nil
+                        Task {
+                            do {
+                                let name = try await notionSync.testConnection()
+                                await MainActor.run {
+                                    notionTestMessage = "Connected to “\(name)”."
+                                    isTestingNotion = false
+                                }
+                            } catch {
+                                await MainActor.run {
+                                    notionTestMessage = error.localizedDescription
+                                    isTestingNotion = false
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(isTestingNotion ? "Testing…" : "Test Connection", systemImage: "checkmark.shield")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isTestingNotion || !hasNotionToken)
+                    
+                    Button {
+                        Task {
+                            await notionSync.syncNow()
+                        }
+                    } label: {
+                        Label(notionSync.isSyncing ? "Syncing…" : "Sync Now", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(notionSync.isSyncing || !hasNotionToken)
+                }
+                
+                if let last = notionSync.lastSyncDate {
+                    Text("Last synced: \(last.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundColor(SlateColors.secondary)
+                }
+                if let msg = notionTestMessage ?? notionSync.lastStatusMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundColor(SlateColors.secondary)
+                }
+                if let err = notionSync.lastErrorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+                
+                Text("Create an internal integration at notion.so/profile/integrations, paste its secret here, and share your Tasks database with it.")
+                    .font(.caption2)
+                    .foregroundColor(SlateColors.secondary)
+            }
+            
             Section("Automatic Backups & Restore") {
                 Toggle("Enable Automatic Backups", isOn: $settings.autoBackupEnabled)
                 
@@ -390,6 +520,7 @@ public struct SettingsView: View {
         }
         .onAppear {
             backupService.refreshBackupsList()
+            hasNotionToken = notionSync.hasStoredToken
         }
         .confirmationDialog(
             "Restore Action Items from Backup?",

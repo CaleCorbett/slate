@@ -22,6 +22,8 @@ public struct TaskSnapshot: Codable, Equatable, Sendable {
     public let lastTouchedDate: Date?
     public let focusSecondsLogged: Int
     public let deletedDate: Date?
+    public let notionPageID: String?
+    public let notionLastEditedTime: Date?
     
     public init(from task: TodoTask) {
         self.id = task.id
@@ -40,6 +42,8 @@ public struct TaskSnapshot: Codable, Equatable, Sendable {
         self.lastTouchedDate = task.lastTouchedDate
         self.focusSecondsLogged = task.focusSecondsLogged
         self.deletedDate = task.deletedDate
+        self.notionPageID = task.notionPageID
+        self.notionLastEditedTime = task.notionLastEditedTime
     }
     
     public func toTodoTask() -> TodoTask {
@@ -59,7 +63,9 @@ public struct TaskSnapshot: Codable, Equatable, Sendable {
             checklistJSON: checklistJSON,
             lastTouchedDate: lastTouchedDate ?? creationDate,
             focusSecondsLogged: focusSecondsLogged,
-            deletedDate: deletedDate
+            deletedDate: deletedDate,
+            notionPageID: notionPageID,
+            notionLastEditedTime: notionLastEditedTime
         )
         // Preserve exact completionDate even if status setter touched it
         task.completionDate = completionDate

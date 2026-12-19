@@ -351,6 +351,7 @@ public final class DataStore: ObservableObject {
         
         SoundManager.shared.play(.button)
         reloadAll()
+        NotionSyncService.shared.pushTaskIfEnabled(task)
         return task
     }
     
@@ -358,6 +359,7 @@ public final class DataStore: ObservableObject {
         let prev = task.status
         let next = prev.nextStatus(allowInProgress: AppSettings.shared.allowInProgress)
         task.status = next
+        task.lastTouchedDate = Date()
         if next == .completed {
             if AppSettings.shared.archiveImmediately {
                 task.isArchived = true
@@ -383,6 +385,7 @@ public final class DataStore: ObservableObject {
         }
         
         reloadAll()
+        NotionSyncService.shared.pushTaskIfEnabled(task)
     }
     
     /// Left-click action: Closes (completes) the task directly, or reopens if already completed.
@@ -405,9 +408,11 @@ public final class DataStore: ObservableObject {
             : (existing.map(\.orderIndex).max() ?? 0) + 1
         task.list = list
         task.orderIndex = order
+        task.lastTouchedDate = Date()
         saveContext()
         SoundManager.shared.play(.button)
         reloadAll()
+        NotionSyncService.shared.pushTaskIfEnabled(task)
     }
     
     /// Reorders `draggedTask` directly before `targetTask` (moving across lists if needed).
@@ -436,9 +441,11 @@ public final class DataStore: ObservableObject {
         ReminderService.shared.cancelReminder(for: task)
         UndoToastManager.shared.recordDeletion(of: task)
         task.deletedDate = Date()
+        task.lastTouchedDate = Date()
         saveContext()
         SoundManager.shared.play(.deleted)
         reloadAll()
+        NotionSyncService.shared.pushTaskIfEnabled(task)
     }
     
     public func deleteTasks(_ tasksToDelete: [TodoTask]) {
@@ -448,10 +455,14 @@ public final class DataStore: ObservableObject {
         let now = Date()
         for task in tasksToDelete {
             task.deletedDate = now
+            task.lastTouchedDate = now
         }
         saveContext()
         SoundManager.shared.play(tasksToDelete.count > 1 ? .allDeleted : .deleted)
         reloadAll()
+        for task in tasksToDelete {
+            NotionSyncService.shared.pushTaskIfEnabled(task)
+        }
     }
     
     public func restoreTaskFromTrash(_ task: TodoTask) {
@@ -464,6 +475,7 @@ public final class DataStore: ObservableObject {
         SoundManager.shared.play(.notification)
         UndoToastManager.shared.showInfo("Restored “\(task.title)” to \(task.list.title)")
         reloadAll()
+        NotionSyncService.shared.pushTaskIfEnabled(task)
     }
     
     public func permanentlyDeleteTask(_ task: TodoTask) {
@@ -495,14 +507,19 @@ public final class DataStore: ObservableObject {
             ? (existing.map(\.orderIndex).min() ?? 0) - valid.count
             : (existing.map(\.orderIndex).max() ?? 0) + 1
         
+        let now = Date()
         for task in valid {
             task.list = list
             task.orderIndex = nextOrder
+            task.lastTouchedDate = now
             nextOrder += 1
         }
         saveContext()
         SoundManager.shared.play(.button)
         reloadAll()
+        for task in valid {
+            NotionSyncService.shared.pushTaskIfEnabled(task)
+        }
     }
     
     public func setStatus(_ status: TaskStatus, for targetTasks: [TodoTask]) {
@@ -510,9 +527,11 @@ public final class DataStore: ObservableObject {
         if status == .completed {
             ReminderService.shared.cancelReminders(for: targetTasks)
         }
+        let now = Date()
         for task in targetTasks {
             let wasCompleted = task.status == .completed
             task.status = status
+            task.lastTouchedDate = now
             if status == .completed {
                 if !wasCompleted {
                     handleTaskCompletionRecurrence(task)
@@ -537,6 +556,9 @@ public final class DataStore: ObservableObject {
             SoundManager.shared.play(.button)
         }
         reloadAll()
+        for task in targetTasks {
+            NotionSyncService.shared.pushTaskIfEnabled(task)
+        }
     }
     
     public func handleTaskCompletionRecurrence(_ task: TodoTask) {
@@ -589,5 +611,8 @@ public final class DataStore: ObservableObject {
         saveContext()
         SoundManager.shared.play(.allDeleted)
         reloadAll()
+        for t in completed {
+            NotionSyncService.shared.pushTaskIfEnabled(t)
+        }
     }
 }

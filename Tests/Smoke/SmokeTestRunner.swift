@@ -860,6 +860,58 @@ struct SmokeTestRunner {
         settings.autoBackupIntervalHours = origBackupInterval
         settings.autoBackupRetentionCount = origBackupRetention
 
+        // ----------------------------------------------------
+        // TEST 11: Notion Task Database Schema Mapper
+        // ----------------------------------------------------
+        print("\n[11/11] Testing NotionTaskMapper Bidirectional Schema Mapping...")
+        let sampleNotionPage: [String: Any] = [
+            "id": "43a9e117-3e5c-8100-0000-000000000001",
+            "last_edited_time": "2026-12-18T18:30:00.000Z",
+            "archived": false,
+            "properties": [
+                "Task": ["title": [["plain_text": "Follow up with Larry Moss"]]],
+                "Priority": ["select": ["name": "P1 - Today"]],
+                "Status": ["status": ["name": "In progress"]],
+                "Owner": ["select": ["name": "Cale"]],
+                "Due": ["date": ["start": "2026-12-19"]],
+                "Notes": ["rich_text": [["plain_text": "From Dec 18 call"]]]
+            ]
+        ]
+        let parsedNotion = NotionTaskMapper.parsePage(sampleNotionPage)
+        check(parsedNotion != nil, "NotionTaskMapper parses valid Notion Tasks page")
+        check(parsedNotion?.title == "Follow up with Larry Moss", "NotionTaskMapper extracts Task title")
+        check(parsedNotion?.owner == "Cale", "NotionTaskMapper extracts Owner select")
+        check(NotionTaskMapper.mapList(priority: parsedNotion?.priority, dueDate: parsedNotion?.dueDate) == .today, "P1 - Today maps to .today")
+        let mappedStatus = NotionTaskMapper.mapStatus(parsedNotion?.statusName ?? "")
+        check(mappedStatus.status == .inProgress && !mappedStatus.isArchived, "In progress maps to .inProgress (not archived)")
+        
+        // Untriaged (Priority = nil, no Due) defaults to .next
+        check(NotionTaskMapper.mapList(priority: nil, dueDate: nil) == .next, "Nil Priority + nil Due maps to .next")
+        check(NotionTaskMapper.mapList(priority: "P4 - Someday", dueDate: nil) == .someday, "P4 - Someday maps to .someday")
+        
+        // Reverse mapping: Slate -> Notion payload
+        let payload = NotionTaskMapper.buildPropertiesPayload(
+            title: "Ship Notion sync",
+            list: .today,
+            status: .completed,
+            isArchived: false,
+            notes: "Done!",
+            reminderDate: parsedNotion?.dueDate,
+            includeOwner: true
+        )
+        let statusObj = (payload["Status"] as? [String: Any])?["status"] as? [String: Any]
+        let prioObj = (payload["Priority"] as? [String: Any])?["select"] as? [String: Any]
+        let ownerObj = (payload["Owner"] as? [String: Any])?["select"] as? [String: Any]
+        check(statusObj?["name"] as? String == "Done", "Completed status maps back to Notion 'Done'")
+        check(prioObj?["name"] as? String == "P1 - Today", ".today maps back to Notion 'P1 - Today'")
+        check(ownerObj?["name"] as? String == "Cale", "Created tasks default Owner to 'Cale'")
+        
+        // Owner filter checks
+        check(NotionTaskMapper.matchesOwnerFilter("Cale", filter: "Cale"), "Owner filter 'Cale' matches Cale")
+        check(!NotionTaskMapper.matchesOwnerFilter("Darwin", filter: "Cale"), "Owner filter 'Cale' excludes Darwin")
+        check(NotionTaskMapper.matchesOwnerFilter(nil, filter: "CaleOrUnassigned"), "Owner filter 'CaleOrUnassigned' includes nil")
+        check(NotionTaskMapper.matchesOwnerFilter("Darwin", filter: "All"), "Owner filter 'All' includes Darwin")
+
         // Restore original user settings
         settings.soundEffectsEnabled = origSound
         settings.allowInProgress = origAllowInProgress

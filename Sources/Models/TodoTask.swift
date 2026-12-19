@@ -19,6 +19,8 @@ public final class TodoTask: Identifiable {
     public var lastTouchedDate: Date?
     public var focusSecondsLogged: Int = 0
     public var deletedDate: Date?
+    public var notionPageID: String?
+    public var notionLastEditedTime: Date?
 
     public init(
         id: UUID = UUID(),
@@ -36,7 +38,9 @@ public final class TodoTask: Identifiable {
         checklistJSON: String? = nil,
         lastTouchedDate: Date? = nil,
         focusSecondsLogged: Int = 0,
-        deletedDate: Date? = nil
+        deletedDate: Date? = nil,
+        notionPageID: String? = nil,
+        notionLastEditedTime: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -54,6 +58,8 @@ public final class TodoTask: Identifiable {
         self.lastTouchedDate = lastTouchedDate ?? creationDate
         self.focusSecondsLogged = focusSecondsLogged
         self.deletedDate = deletedDate
+        self.notionPageID = notionPageID
+        self.notionLastEditedTime = notionLastEditedTime
     }
 
     public var list: TaskListType {

@@ -237,6 +237,38 @@ public final class AppSettings: ObservableObject {
         }
     }
     
+    public var notionSyncEnabled: Bool {
+        willSet { if newValue != notionSyncEnabled { objectWillChange.send() } }
+        didSet {
+            guard oldValue != notionSyncEnabled else { return }
+            UserDefaults.standard.set(notionSyncEnabled, forKey: "notionSyncEnabled")
+        }
+    }
+    
+    public var notionDatabaseID: String {
+        willSet { if newValue != notionDatabaseID { objectWillChange.send() } }
+        didSet {
+            guard oldValue != notionDatabaseID else { return }
+            UserDefaults.standard.set(notionDatabaseID, forKey: "notionDatabaseID")
+        }
+    }
+    
+    public var notionOwnerFilter: String {
+        willSet { if newValue != notionOwnerFilter { objectWillChange.send() } }
+        didSet {
+            guard oldValue != notionOwnerFilter else { return }
+            UserDefaults.standard.set(notionOwnerFilter, forKey: "notionOwnerFilter")
+        }
+    }
+    
+    public var notionSyncIntervalMinutes: Int {
+        willSet { if newValue != notionSyncIntervalMinutes { objectWillChange.send() } }
+        didSet {
+            guard oldValue != notionSyncIntervalMinutes else { return }
+            UserDefaults.standard.set(notionSyncIntervalMinutes, forKey: "notionSyncIntervalMinutes")
+        }
+    }
+    
     public static let streakDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd"
@@ -307,6 +339,10 @@ public final class AppSettings: ObservableObject {
         self.autoBackupEnabled = d.object(forKey: "autoBackupEnabled") as? Bool ?? true
         self.autoBackupIntervalHours = d.object(forKey: "autoBackupIntervalHours") as? Int ?? 24
         self.autoBackupRetentionCount = d.object(forKey: "autoBackupRetentionCount") as? Int ?? 30
+        self.notionSyncEnabled = d.object(forKey: "notionSyncEnabled") as? Bool ?? false
+        self.notionDatabaseID = d.string(forKey: "notionDatabaseID") ?? "3809e117-3e5c-81db-9b2f-cca0b74ba269"
+        self.notionOwnerFilter = d.string(forKey: "notionOwnerFilter") ?? "Cale"
+        self.notionSyncIntervalMinutes = d.object(forKey: "notionSyncIntervalMinutes") as? Int ?? 5
     }
     
     public var preferredColorScheme: ColorScheme? {
