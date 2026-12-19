@@ -28,6 +28,25 @@ public struct ParsedQuickAdd {
 public final class QuickAddParser {
     private static let dateDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
     
+    private static let compiledRecurrencePatterns: [(NSRegularExpression, String)] = {
+        let specs: [(String, String)] = [
+            ("\\b(every\\s+weekday|weekdays)\\b", "weekdays"),
+            ("\\b(every\\s+day|daily)\\b", "daily"),
+            ("\\b(every\\s+week|weekly)\\b", "weekly"),
+            ("\\b(every\\s+month|monthly)\\b", "monthly"),
+            ("\\b(every\\s+monday)\\b", "every monday"),
+            ("\\b(every\\s+tuesday)\\b", "every tuesday"),
+            ("\\b(every\\s+wednesday)\\b", "every wednesday"),
+            ("\\b(every\\s+thursday)\\b", "every thursday"),
+            ("\\b(every\\s+friday)\\b", "every friday"),
+            ("\\b(every\\s+saturday)\\b", "every saturday"),
+            ("\\b(every\\s+sunday)\\b", "every sunday")
+        ]
+        return specs.compactMap { pattern, rule in
+            (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)).map { ($0, rule) }
+        }
+    }()
+    
     public static func parse(_ rawInput: String) -> ParsedQuickAdd {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -47,26 +66,12 @@ public final class QuickAddParser {
         
         let lower = working.lowercased()
         
-        // 1. Recurrence detection (extracted before date detector to avoid partial date collision)
-        let recurrencePatterns: [(String, String)] = [
-            ("\\b(every\\s+weekday|weekdays)\\b", "weekdays"),
-            ("\\b(every\\s+day|daily)\\b", "daily"),
-            ("\\b(every\\s+week|weekly)\\b", "weekly"),
-            ("\\b(every\\s+month|monthly)\\b", "monthly"),
-            ("\\b(every\\s+monday)\\b", "every monday"),
-            ("\\b(every\\s+tuesday)\\b", "every tuesday"),
-            ("\\b(every\\s+wednesday)\\b", "every wednesday"),
-            ("\\b(every\\s+thursday)\\b", "every thursday"),
-            ("\\b(every\\s+friday)\\b", "every friday"),
-            ("\\b(every\\s+saturday)\\b", "every saturday"),
-            ("\\b(every\\s+sunday)\\b", "every sunday")
-        ]
-        
-        for (pattern, rule) in recurrencePatterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-               regex.firstMatch(in: working, options: [], range: NSRange(location: 0, length: working.utf16.count)) != nil {
+        // 1. Recurrence detection (pre-compiled regexes, extracted before date detector)
+        for (regex, rule) in Self.compiledRecurrencePatterns {
+            let range = NSRange(location: 0, length: working.utf16.count)
+            if regex.firstMatch(in: working, options: [], range: range) != nil {
                 recurrenceRule = rule
-                working = removePattern(working, pattern: pattern)
+                working = regex.stringByReplacingMatches(in: working, options: [], range: range, withTemplate: "")
                 break
             }
         }

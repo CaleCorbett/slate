@@ -166,29 +166,31 @@ public final class RemindersImporterService {
                 }
             }
             
-            // Check for checklist items
+            // Check for checklist items (bounded to 50 items, 200 chars each)
             var checklist: [String] = []
             if let items = attributes["checklist-items"] as? [[String: Any]] {
-                for item in items {
+                for item in items.prefix(50) {
                     let itemAttrs = item["attributes"] as? [String: Any] ?? item
                     if let itemTitle = itemAttrs["title"] as? String, !itemTitle.isEmpty {
-                        checklist.append(itemTitle)
+                        checklist.append(String(itemTitle.prefix(200)))
                     }
                 }
             } else if let items = attributes["checklist"] as? [String] {
-                checklist = items
+                checklist = items.prefix(50).map { String($0.prefix(200)) }
             }
             
             let item = ImportedTaskItem(
-                title: title,
-                notes: notes,
+                title: String(title.prefix(500)),
+                notes: notes.map { String($0.prefix(10_000)) },
                 targetList: targetList,
                 reminderDate: reminderDate,
                 isEvening: isEvening,
                 source: "Things 3 / JSON",
                 checklistItems: checklist
             )
-            results.append(item)
+            if results.count < 1000 {
+                results.append(item)
+            }
         }
         
         if let array = jsonObject as? [[String: Any]] {
@@ -212,9 +214,10 @@ public final class RemindersImporterService {
         let lines = text.components(separatedBy: .newlines)
         var results: [ImportedTaskItem] = []
         
-        for rawLine in lines {
+        for rawLine in lines.prefix(1000) {
             var line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
+            line = String(line.prefix(500))
             
             // Strip markdown checkboxes: "- [ ] ", "- [x] ", "* ", "- "
             if line.hasPrefix("- [ ] ") || line.hasPrefix("- [x] ") {

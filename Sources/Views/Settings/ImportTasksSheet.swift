@@ -301,7 +301,16 @@ public struct ImportTasksSheet: View {
         panel.allowedContentTypes = [UTType.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) {
+        if panel.runModal() == .OK, let url = panel.url {
+            let maxBytes = 5 * 1024 * 1024
+            if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > maxBytes {
+                self.errorMessage = "JSON file is too large (limit: 5 MB)."
+                return
+            }
+            guard let data = try? Data(contentsOf: url) else {
+                self.errorMessage = "Could not read selected JSON file."
+                return
+            }
             do {
                 let items = try RemindersImporterService.shared.parseThingsJSON(data)
                 self.importedItems = items

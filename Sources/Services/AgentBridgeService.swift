@@ -94,6 +94,7 @@ public final class AgentBridgeService: @unchecked Sendable {
                 .posixPermissions: 0o700
             ])
         }
+        _ = chmod(slateDir.path, 0o700)
         return slateDir
     }
     
@@ -149,7 +150,35 @@ public final class AgentBridgeService: @unchecked Sendable {
     
     // MARK: - Connection Handling
     
+    private static let maxConcurrentConnections = 32
+    private static let connectionReadTimeoutSeconds: TimeInterval = 5.0
+    private var activeConnections = 0
+    
     private func handleIncomingConnection(_ connection: NWConnection) {
+        guard activeConnections < Self.maxConcurrentConnections else {
+            connection.cancel()
+            return
+        }
+        activeConnections += 1
+        var released = false
+        let releaseSlot: () -> Void = { [weak self] in
+            guard !released else { return }
+            released = true
+            self?.queue.async { [weak self] in
+                if let self, self.activeConnections > 0 {
+                    self.activeConnections -= 1
+                }
+            }
+        }
+        connection.stateUpdateHandler = { state in
+            if case .cancelled = state { releaseSlot() }
+            if case .failed = state { releaseSlot() }
+        }
+        queue.asyncAfter(deadline: .now() + Self.connectionReadTimeoutSeconds) {
+            if !released {
+                connection.cancel()
+            }
+        }
         connection.start(queue: queue)
         readRequest(from: connection, accumulated: Data())
     }
@@ -469,25 +498,32 @@ public final class AgentBridgeService: @unchecked Sendable {
         self.sendResponse(connection, status: 200, arrayBody: responseArray)
     }
     
+    private static let allowedRecurrenceRules: Set<String> = [
+        "daily", "every day", "weekdays", "every weekday", "weekly", "every week", "monthly", "every month",
+        "every monday", "every tuesday", "every wednesday", "every thursday", "every friday", "every saturday", "every sunday"
+    ]
+    
     private func handleCreateTask(connection: NWConnection, bodyData: Data) async {
         guard let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
-              let title = json["title"] as? String,
-              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+              let rawTitle = json["title"] as? String,
+              !rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             self.sendResponse(connection, status: 400, body: ["error": "Missing or empty 'title' in JSON body"])
             return
         }
         
+        let title = String(rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
         let listStr = (json["list"] as? String)?.lowercased() ?? "today"
         let targetList = TaskListType(rawValue: listStr) ?? .today
-        let notes = json["notes"] as? String
+        let notes = (json["notes"] as? String).map { String($0.prefix(10_000)) }
         let isEvening = (json["isEvening"] as? Bool) ?? false
-        let recurrence = json["recurrenceRule"] as? String
+        let rawRecurrence = (json["recurrenceRule"] as? String)?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let recurrence = rawRecurrence.flatMap { Self.allowedRecurrenceRules.contains($0) ? $0 : nil }
         let reminderStr = json["reminderDate"] as? String
         let finalReminderDate: Date? = reminderStr.flatMap { isoFormatter.date(from: $0) }
         
         let finalChecklistJSON: String?
         if let rawChecklist = json["checklist"] as? [String], !rawChecklist.isEmpty {
-            let items = rawChecklist.map { ChecklistItem(title: $0) }
+            let items = rawChecklist.prefix(50).map { ChecklistItem(title: String($0.prefix(200))) }
             if let data = try? JSONEncoder().encode(items) {
                 finalChecklistJSON = String(data: data, encoding: .utf8)
             } else {
@@ -561,10 +597,10 @@ public final class AgentBridgeService: @unchecked Sendable {
             guard let task = store.task(with: taskId) else { return nil }
             
             if let newTitle = json["title"] as? String, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty {
-                task.title = newTitle.trimmingCharacters(in: .whitespaces)
+                task.title = String(newTitle.trimmingCharacters(in: .whitespaces).prefix(500))
             }
             if let newNotes = json["notes"] as? String {
-                task.notes = newNotes.isEmpty ? nil : newNotes
+                task.notes = newNotes.isEmpty ? nil : String(newNotes.prefix(10_000))
             }
             if let newEvening = json["isEvening"] as? Bool {
                 task.isEvening = newEvening
@@ -575,7 +611,7 @@ public final class AgentBridgeService: @unchecked Sendable {
                 }
             }
             if let rawChecklist = json["checklist"] as? [String] {
-                let items = rawChecklist.map { ChecklistItem(title: $0) }
+                let items = rawChecklist.prefix(50).map { ChecklistItem(title: String($0.prefix(200))) }
                 task.checklist = items
             }
             
