@@ -961,6 +961,93 @@ public struct TaskRowView: View {
         } label: {
             Label("Time-Block 30m on Calendar", systemImage: "calendar.badge.plus")
         }
+
+        Divider()
+
+        Button {
+            draftEmailWithAI()
+        } label: {
+            Label("Draft Email with AI…", systemImage: "envelope.badge.fill")
+        }
+
+        Button {
+            polishAndTagWithAI()
+        } label: {
+            Label("Polish & Auto-Tag (AI)", systemImage: "wand.and.stars")
+        }
+
+        Button {
+            aiTimeBlockOnCalendar()
+        } label: {
+            Label("AI Time-Block on Calendar", systemImage: "calendar.badge.clock")
+        }
+    }
+
+    private func draftEmailWithAI() {
+        UndoToastManager.shared.showInfo("Drafting email with AI…")
+        Task { @MainActor in
+            do {
+                let draft = try await AIService.shared.draftEmail(title: task.title, notes: task.notes)
+                let recipient = EmailComposeService.extractRecipient(from: task.title + " " + (task.notes ?? ""))
+                if let url = EmailComposeService.mailtoURL(recipient: recipient, subject: draft.subject, body: draft.body) {
+                    NSWorkspace.shared.open(url)
+                    UndoToastManager.shared.showInfo("Opened Mail with AI draft")
+                } else {
+                    UndoToastManager.shared.showInfo("Could not build mailto URL")
+                }
+            } catch {
+                UndoToastManager.shared.showInfo(error.localizedDescription)
+            }
+        }
+    }
+
+    private func polishAndTagWithAI() {
+        UndoToastManager.shared.showInfo("Polishing task with AI…")
+        let originalNotes = task.notes ?? ""
+        // Preserve trailing Source: [...] hyperlink line if present
+        var preservedSourceLine: String? = nil
+        if let range = originalNotes.range(of: #"\n\nSource:\s*\[[^\]]+\]\(https?://[^\s\)]+\)\s*$"#, options: .regularExpression) {
+            preservedSourceLine = String(originalNotes[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        Task { @MainActor in
+            do {
+                let polished = try await AIService.shared.polishAndTag(title: task.title, notes: task.notes)
+                task.title = polished.title
+                var newNotes = polished.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if let src = preservedSourceLine {
+                    newNotes = newNotes.isEmpty ? src : "\(newNotes)\n\n\(src)"
+                }
+                task.notes = newNotes.isEmpty ? nil : newNotes
+                if !polished.tags.isEmpty {
+                    let merged = Array(Set(task.tags + polished.tags)).sorted()
+                    task.setTags(merged)
+                }
+                task.lastTouchedDate = Date()
+                draftTitle = task.title
+                draftNotes = task.notes ?? ""
+                DataStore.shared.saveContext()
+                DataStore.shared.reloadAll()
+                UndoToastManager.shared.showInfo("Polished & tagged (\(polished.tags.count) tag\(polished.tags.count == 1 ? "" : "s"))")
+            } catch {
+                UndoToastManager.shared.showInfo(error.localizedDescription)
+            }
+        }
+    }
+
+    private func aiTimeBlockOnCalendar() {
+        UndoToastManager.shared.showInfo("Estimating duration with AI…")
+        Task { @MainActor in
+            let minutes = (try? await AIService.shared.estimateDurationMinutes(title: task.title, notes: task.notes)) ?? 30
+            let res = await CalendarPeekService.shared.createTimeBlock(for: task, durationMinutes: minutes)
+            switch res {
+            case .success(let start):
+                let df = DateFormatter()
+                df.dateFormat = "h:mm a"
+                UndoToastManager.shared.showInfo("AI blocked \(minutes)m at \(df.string(from: start))")
+            case .failure(let err):
+                UndoToastManager.shared.showInfo(err.localizedDescription)
+            }
+        }
     }
 
     private func snoozeDays(_ days: Int, label: String) {

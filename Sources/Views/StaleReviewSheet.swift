@@ -3,6 +3,9 @@ import SwiftUI
 public struct StaleReviewSheet: View {
     @ObservedObject private var store = DataStore.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var triageSuggestions: [UUID: AIStaleTriageSuggestion] = [:]
+    @State private var isRunningAITriage = false
+    @State private var aiTriageError: String? = nil
     
     public init() {}
     
@@ -76,6 +79,20 @@ public struct StaleReviewSheet: View {
                         .foregroundColor(SlateColors.secondary)
                     
                     Spacer()
+
+                    Button(action: {
+                        runAITriage(for: staleTasks)
+                    }) {
+                        Label(isRunningAITriage ? "Triaging…" : "AI Triage", systemImage: "wand.and.stars")
+                            .font(.geist(.medium, size: 11.5))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.purple.opacity(0.18))
+                    .foregroundColor(.purple)
+                    .cornerRadius(6)
+                    .disabled(isRunningAITriage)
                     
                     Button(action: {
                         withAnimation(SlateTheme.easeSpring) {
@@ -131,6 +148,20 @@ public struct StaleReviewSheet: View {
         .background(SlateColors.bg)
     }
     
+    private func runAITriage(for staleTasks: [TodoTask]) {
+        isRunningAITriage = true
+        aiTriageError = nil
+        let payload = staleTasks.map { (id: $0.id, title: $0.title, daysUntouched: $0.daysUntouched, notes: $0.notes) }
+        Task { @MainActor in
+            defer { isRunningAITriage = false }
+            do {
+                triageSuggestions = try await AIService.shared.triageStaleTasks(payload)
+            } catch {
+                aiTriageError = error.localizedDescription
+            }
+        }
+    }
+
     private func staleRow(for task: TodoTask) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
@@ -154,6 +185,22 @@ public struct StaleReviewSheet: View {
                         .font(.geist(.regular, size: 11.5))
                         .foregroundColor(SlateColors.secondary)
                         .lineLimit(1)
+                }
+
+                if let suggestion = triageSuggestions[task.id] {
+                    HStack(spacing: 5) {
+                        Text(suggestion.action.uppercased())
+                            .font(.geist(.mono, size: 9.5))
+                            .foregroundColor(suggestion.action == "drop" ? .red : (suggestion.action == "breakdown" ? .orange : .green))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(SlateColors.hair)
+                            .clipShape(Capsule())
+                        Text(suggestion.reason)
+                            .font(.geist(.regular, size: 11))
+                            .foregroundColor(SlateColors.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             

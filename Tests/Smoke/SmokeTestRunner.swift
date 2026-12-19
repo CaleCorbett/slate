@@ -1024,6 +1024,36 @@ struct SmokeTestRunner {
         let formattedRange = SourceNoteFormatter.format(notes: rawPlaudRange) ?? ""
         check(formattedRange.contains("[Plaud · 00:12:13–00:12:21]"), "Formats transcript time ranges cleanly")
 
+        // ----------------------------------------------------
+        // TEST 15: AIService Extended Feature Parsers
+        // ----------------------------------------------------
+        print("\n[15/15] Testing AIService Extended Feature Parsers...")
+        let emailDraft = AIService.parseEmailDraft(
+            from: "```json\n{\"subject\":\"Follow up\",\"body\":\"Hi Larry, let's connect.\"}\n```",
+            fallbackSubject: "Fallback"
+        )
+        check(emailDraft.subject == "Follow up" && emailDraft.body.contains("Larry"), "parseEmailDraft parses fenced JSON object")
+
+        let polished = AIService.parsePolishedTask(
+            from: "{\"title\":\"Schedule Larry 1:1\",\"notes\":\"After Jan 1\",\"tags\":[\"#Career\",\"FollowUp\"]}",
+            fallbackTitle: "Old",
+            fallbackNotes: nil
+        )
+        check(polished.title == "Schedule Larry 1:1" && polished.tags == ["career", "followup"], "parsePolishedTask normalizes title and tags")
+
+        let extracted = AIService.parseExtractedTasks(
+            from: "[{\"title\":\"Send deck\",\"list\":\"today\",\"notes\":\"PDF\",\"tags\":[\"work\"]}]"
+        )
+        check(extracted.count == 1 && extracted.first?.list == "today", "parseExtractedTasks decodes structured brain dump tasks")
+
+        check(AIService.parseDurationMinutes(from: "about 42 minutes") == 45, "parseDurationMinutes snaps to nearest allowed block")
+
+        let triageID = UUID()
+        let triage = AIService.parseStaleTriage(
+            from: "[{\"id\":\"\(triageID.uuidString)\",\"action\":\"breakdown\",\"reason\":\"Too vague\"}]"
+        )
+        check(triage[triageID]?.action == "breakdown", "parseStaleTriage maps UUID to recommendation")
+
         // Restore original user settings
         settings.soundEffectsEnabled = origSound
         settings.allowInProgress = origAllowInProgress

@@ -6,6 +6,9 @@ public struct EndOfDayWrapUpView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var copiedSummary = false
+    @State private var aiSummaryText: String? = nil
+    @State private var isGeneratingAISummary = false
+    @State private var aiSummaryError: String? = nil
 
     public init() {}
 
@@ -142,18 +145,58 @@ public struct EndOfDayWrapUpView: View {
                 }
             }
 
+            if let aiSummaryText {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("AI Daily Narrative")
+                        .font(.geist(.semiBold, size: 11.5))
+                        .foregroundColor(SlateColors.secondary)
+                    Text(aiSummaryText)
+                        .font(.geist(.regular, size: 12.5))
+                        .foregroundColor(SlateColors.primary)
+                        .textSelection(.enabled)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SlateColors.hair.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            } else if let aiSummaryError {
+                Text(aiSummaryError)
+                    .font(.geist(.regular, size: 11))
+                    .foregroundColor(.red)
+            }
+
             Divider()
 
             HStack {
                 Button {
                     let pb = NSPasteboard.general
                     pb.clearContents()
-                    pb.setString(summaryText(), forType: .string)
+                    pb.setString(aiSummaryText ?? summaryText(), forType: .string)
                     copiedSummary = true
                 } label: {
                     Label(copiedSummary ? "Copied Summary" : "Copy Daily Summary", systemImage: copiedSummary ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(.bordered)
+
+                Button {
+                    isGeneratingAISummary = true
+                    aiSummaryError = nil
+                    copiedSummary = false
+                    let doneTitles = completedToday.map(\.title)
+                    let openTitles = remainingToday.map(\.title)
+                    Task { @MainActor in
+                        defer { isGeneratingAISummary = false }
+                        do {
+                            aiSummaryText = try await AIService.shared.generateDailySummary(completed: doneTitles, remaining: openTitles)
+                        } catch {
+                            aiSummaryError = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    Label(isGeneratingAISummary ? "Writing…" : "AI Summary", systemImage: "sparkles")
+                }
+                .buttonStyle(.bordered)
+                .disabled(isGeneratingAISummary)
 
                 Spacer()
 

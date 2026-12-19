@@ -4,6 +4,17 @@ All notable changes to **Slate** are documented in this file.
 
 The format follows [Semantic Versioning](https://semver.org/). Prior to `2.0.0`, releases were not tagged; `2.0.0` consolidates the feature wave (PRs #33–#45), security/storage hardening waves (PRs #51–#59), and the workflow expansion shipped through December 2026.
 
+## [2.1.0] - 2026-12-19 (Build 66)
+
+### Added
+- **6 new AI workflow actions** powered by your configured provider (Anthropic, OpenAI, Grok, or Ollama):
+  - **Draft Email with AI…** (`TaskRowView`) — pre-fills `mailto:` subject and body from task title and meeting notes.
+  - **Polish & Auto-Tag (AI)** (`TaskRowView`) — tightens vague titles/notes, applies lowercase `#tags`, and preserves trailing `Source:` hyperlinks.
+  - **Split Brain Dump with AI** (`ImportTasksSheet`) — parses rambling notes into structured tasks with list assignment and `#tags`.
+  - **AI Daily Summary** (`EndOfDayWrapUpView`) — generates a concise executive end-of-day standup narrative ready to copy.
+  - **AI Time-Block on Calendar** (`TaskRowView`) — estimates duration (`15`/`30`/`45`/`60`/`90m`) and books the next open calendar slot.
+  - **AI Triage** (`StaleReviewSheet`) — recommends `KEEP`, `BREAKDOWN`, or `DROP` with a short rationale for 30-day-old `Someday` items.
+
 ## [2.0.2] - 2026-12-19 (Build 65)
 
 ### Improved

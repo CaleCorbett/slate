@@ -6,6 +6,7 @@ public struct ImportTasksSheet: View {
     @State private var selectedTab = 0
     @State private var importedItems: [ImportedTaskItem] = []
     @State private var isFetchingReminders = false
+    @State private var isExtractingWithAI = false
     @State private var errorMessage: String? = nil
     @State private var plainTextInput: String = ""
     @State private var importedResultCount: Int? = nil
@@ -203,16 +204,59 @@ public struct ImportTasksSheet: View {
                     importedItems = RemindersImporterService.shared.parsePlainTextTasks(newValue)
                 }
             
-            if !importedItems.isEmpty {
-                HStack {
+            HStack {
+                if !importedItems.isEmpty {
                     Text("Detected \(importedItems.count) to-dos")
                         .font(.caption)
                         .foregroundColor(.green)
-                    Spacer()
                 }
+                Spacer()
+                Button {
+                    extractBrainDumpWithAI()
+                } label: {
+                    Label(isExtractingWithAI ? "Parsing with AI…" : "Split Brain Dump with AI", systemImage: "sparkles")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isExtractingWithAI || plainTextInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(.horizontal, 20)
+    }
+
+    private func extractBrainDumpWithAI() {
+        let raw = plainTextInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        isExtractingWithAI = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isExtractingWithAI = false }
+            do {
+                let extracted = try await AIService.shared.extractTasksFromBrainDump(raw)
+                importedItems = extracted.map { item in
+                    let list: TaskListType
+                    switch item.list?.lowercased() {
+                    case "today": list = .today
+                    case "someday": list = .someday
+                    default: list = .next
+                    }
+                    let tagSuffix = (item.tags ?? []).filter { !$0.isEmpty }.map { "#\($0)" }.joined(separator: " ")
+                    let combinedNotes = [item.notes, tagSuffix.isEmpty ? nil : tagSuffix]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
+                    return ImportedTaskItem(
+                        title: item.title,
+                        notes: combinedNotes.isEmpty ? nil : combinedNotes,
+                        targetList: list,
+                        source: "AI Brain Dump"
+                    )
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
     
     // MARK: - Preview List
