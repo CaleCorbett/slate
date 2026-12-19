@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to **Slate** are documented in this file.
+
+The format follows [Semantic Versioning](https://semver.org/). Prior to `2.0.0`, releases were not tagged; `2.0.0` consolidates the feature wave (PRs #33–#45), security/storage hardening waves (PRs #51–#59), and the workflow expansion shipped through December 2026.
+
+## [2.0.0] - 2026-12-19 (Build 63)
+
+### Added
+- **Snooze / "Resurface On" dates** (`snoozedUntil`, automatic resurfacing, context menu presets, filter-bar snoozed pill).
+- **End-of-Day Wrap-Up Ritual** (`EndOfDayWrapUpView`): review completed items, snooze/move leftovers, copy Markdown summary, and archive completed tasks.
+- **"Waiting On" follow-ups** integrated with one-click email compose (`Create Email & Follow Up in 3d…`).
+- **Inline search & lightweight `#tags`** extracted from titles/notes plus explicit tag normalization and clickable filter chips.
+- **Full keyboard-first triage**: added `x` (complete/reopen), `e` (edit), `s` (snooze to tomorrow 9 AM), and `/` (toggle filter bar).
+- **Notion sync status & conflict resolution UI**: header sync/error/conflict pill and *Keep Slate* / *Keep Notion* popover for dual-side edits.
+- **Selective backup restore (diff preview)**: *Compare…* sheet (`BackupDiffSheet`) showing missing and modified tasks vs. a snapshot with per-item checkboxes.
+- **Calendar time-blocking**: find the next open slot and create a 30-minute Calendar event directly from a task.
+- **WidgetKit snapshot bridge & scaffold**: atomic `0600` `today-widget.json` export plus `Widgets/SlateWidget.swift`.
+- **Two-way Notion sync** (`NotionSyncService`) with Keychain-stored API token.
+- **Periodic local backups & in-app restore** (`BackupService`) with retention pruning and automatic pre-restore safety snapshots.
+- **One-click email compose** (`EmailComposeService`) from email-related tasks.
+- **Menu bar snoozed-count indicator** alongside inline quick-add.
+
+### Security & Reliability
+- Isolated SwiftData store at `~/Library/Application Support/Slate/Slate.store` (never shares `default.store`), preserving WAL/SHM on recovery and warning on in-memory fallback (#51).
+- Hardened `AgentBridgeService` HTTP parser, DoS/concurrency limits, read timeouts, field-length bounds, recurrence allowlist, `0700` directory permissions, and auth/Origin/Host CSRF gates (#52, `2b2db14`).
+- Eliminated AppleScript interpolation and `AIService` range crash (#53).
+- Fixed task lifecycle data loss across Archive/Undo/AutoMove/Reminders/Importer/AI Day Planning (#54).
+- Hardened CLI/MCP/Shortcuts task completion, URL encoding, and `slate://` validation (#55, #58).
+- Framed AI prompts, hardened Mail/browser URL capture, bounded Services input, and sanitized CLI output (#59).
+- Bounded JSON/text importer file size, task counts, and field lengths; pre-compiled `QuickAddParser` regexes (`2b2db14`).
+
+### Earlier Milestones (PRs #33–#45)
+- macOS Focus Filters (#45), Calendar Peek (#44), sub-checklists (#43), task focus timer (#42), `⌘K` Command Palette (#41), Apple Reminders/Things importer (#40), App Intents & Shortcuts (#39), macOS Services menu (#38), frontmost-app quick-add autofill (#37), Someday stale decay (#36), natural-language recurring tasks (#35), daily rollover (#34), and Today cleared celebration (#33).
