@@ -79,6 +79,11 @@ public final class DataStore: ObservableObject {
     /// `default.store` contains `ZTODOTASK` rows, copy it into Slate's dedicated directory without
     /// modifying or opening `default.store` via SwiftData/CoreData.
     private static func migrateLegacyDefaultStoreIfNeeded(to targetURL: URL) {
+        // Under macOS App Sandbox, Slate's container is OS-isolated and cannot access the legacy
+        // shared ~/Library/Application Support/default.store path.
+        if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil {
+            return
+        }
         let fm = FileManager.default
         guard !fm.fileExists(atPath: targetURL.path) else { return }
         

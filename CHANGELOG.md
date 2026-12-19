@@ -4,6 +4,13 @@ All notable changes to **Slate** are documented in this file.
 
 The format follows [Semantic Versioning](https://semver.org/). Prior to `2.0.0`, releases were not tagged; `2.0.0` consolidates the feature wave (PRs #33–#45), security/storage hardening waves (PRs #51–#59), and the workflow expansion shipped through December 2026.
 
+## [2.0.1] - 2026-12-19 (Build 64)
+
+### Security
+- **Enabled full macOS App Sandbox** (direct distribution profile) in `App-Entitlements.plist` with least-privilege entitlements: outbound network client (Notion/AI), loopback network server (Agent Bridge), user-selected file read/write (backup restore/import/export), Calendars, Reminders, and Apple Events (with `NSAppleEventsUsageDescription`).
+- Isolated storage is now OS-enforced inside `~/Library/Containers/com.cale.Slate/Data/Library/Application Support/Slate/`.
+- Skipped legacy unsandboxed `default.store` migration when running inside the App Sandbox.
+
 ## [2.0.0] - 2026-12-19 (Build 63)
 
 ### Added

@@ -25,8 +25,8 @@ targets:
         CFBundleIconName: AppIcon
         CFBundleName: Slate
         CFBundleDisplayName: Slate
-        CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "63"
+        CFBundleShortVersionString: "2.0.1"
+        CFBundleVersion: "64"
         CFBundleURLTypes:
           - CFBundleURLName: com.cale.Slate
             CFBundleURLSchemes:
@@ -44,13 +44,22 @@ targets:
         NSRemindersFullAccessUsageDescription: Slate accesses your reminders so you can import tasks into your daily board.
         NSCalendarsUsageDescription: Slate shows your today calendar events alongside your tasks.
         NSCalendarsFullAccessUsageDescription: Slate shows your today calendar events alongside your tasks.
+        NSAppleEventsUsageDescription: Slate captures the active document title and URL from Mail or your browser when you trigger Quick Add.
     entitlements:
       path: App-Entitlements.plist
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.personal-information.calendars: true
+        com.apple.security.personal-information.reminders: true
+        com.apple.security.automation.apple-events: true
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.cale.Slate
       PRODUCT_NAME: Slate
-      MARKETING_VERSION: "2.0.0"
-      CURRENT_PROJECT_VERSION: "63"
+      MARKETING_VERSION: "2.0.1"
+      CURRENT_PROJECT_VERSION: "64"
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ENABLE_HARDENED_RUNTIME: YES
       CODE_SIGN_ENTITLEMENTS: App-Entitlements.plist
