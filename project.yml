@@ -25,6 +25,8 @@ targets:
         CFBundleIconName: AppIcon
         CFBundleName: Slate
         CFBundleDisplayName: Slate
+        CFBundleShortVersionString: "2.0.0"
+        CFBundleVersion: "63"
         CFBundleURLTypes:
           - CFBundleURLName: com.cale.Slate
             CFBundleURLSchemes:
